@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+NS_NAME="agora-ns"
+
+if [[ $# -eq 0 ]]; then
+    echo "Usage: agora-connect <command> [args...]"
+    echo "Example: agora-connect apt update"
+    exit 1
+fi
+
+# Escalate to root automatically if called without sudo
+if [[ $EUID -ne 0 ]]; then
+    exec sudo "$0" "$@"
+fi
+
+if ! ip netns list | grep -qw "$NS_NAME"; then
+    echo "Error: Network namespace '$NS_NAME' is not active."
+    exit 1
+fi
+
+exec ip netns exec "$NS_NAME" "$@"
