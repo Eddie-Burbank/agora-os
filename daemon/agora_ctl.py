@@ -25,10 +25,12 @@ if __name__ == "__main__":
 
     if cmd == "get" and len(sys.argv) > 2:
         req["path"] = sys.argv[2]
-    elif cmd == "peer_list" and len(sys.argv) > 2:
+    elif cmd in ("peer_list", "crawl") and len(sys.argv) > 2:
         req["ticket"] = sys.argv[2]
     elif cmd == "peer_get" and len(sys.argv) > 3:
         req["ticket"] = sys.argv[2]
         req["path"] = sys.argv[3]
+    elif cmd == "search" and len(sys.argv) > 2:
+        req["query"] = " ".join(sys.argv[2:])
 
     print(json.dumps(send_cmd(req), indent=2))
