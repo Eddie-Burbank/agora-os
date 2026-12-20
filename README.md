@@ -127,6 +127,24 @@ Upgrading `agora/1` from small UTF-8 text payloads to full binary streaming, ric
 
 ---
 
+## Phase 6: Mobile Companion Client (Android)
+
+For a decentralized network to grow into a truly universal alternative to the server-based internet, it cannot live solely on desktops. Expanding Agora to Android is the logical next step—allowing users to pull files, browse hosted pages, and stream media from their own home nodes or peers anywhere they go.
+
+Because Agora's transport layer is built on `iroh-ffi`, the core networking technology remains identical: the exact same Rust QUIC engine, `agora/1` ALPN protocol, and `EndpointTicket` format are simply wrapped under a native **Kotlin** layer using `uniffi-rs` bindings. No protocol rewrites, no central relay servers, and no separate mobile backend.
+
+* [ ] **Shared Core, Kotlin Layer (`iroh-ffi`):**
+  * Build the native Android bindings (`aarch64` / `armv7`) from the same `iroh-ffi` Rust core used by the desktop daemon, keeping a 1:1 API surface for endpoints, tickets, and encrypted QUIC streams.
+* [ ] **Client-First Mobile Architecture:**
+  * Designed as a lightweight consumer client—desktop Agora OS nodes handle 24/7 hosting, while the Android app binds an endpoint on launch, shuts down cleanly when backgrounded to preserve battery, and persists the node's `SecretKey` in `EncryptedSharedPreferences`.
+* [ ] **QR Code Ticket Pairing:**
+  * Add QR code generation to the desktop Agora Portal and a built-in scanner to the Android app so users can pair with their home node or crawl a friend's peer in one tap.
+* [ ] **Native Viewing & Byte-Range Streaming:**
+  * Intercept `agora://` requests inside Android's native `WebView` to render hosted HTML sites and images directly over QUIC.
+  * Pipe `agora/1` byte-range streams into Media3 / ExoPlayer for on-the-fly audio and video playback without filling up phone storage.
+
+---
+
 ## License
 Licensed under the GNU General Public License v3.0 (GPLv3). Free as in freedom.
 
