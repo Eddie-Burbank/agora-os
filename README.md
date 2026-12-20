@@ -22,30 +22,24 @@ Agora OS is built on four principles:
 ## Architecture & Repository Layout
 
 Agora OS is built modularly on top of a minimal Debian 13 + Cinnamon base:
-
----
-
-## Architecture & Repository Layout
-
-Agora OS is built modularly on top of a minimal Debian 13 + Cinnamon base:
-
+```text
 agora-os/
 ├── sandbox/    # Network namespace isolation (agora-ns), nftables firewall, & read-only ~/Public bind mount
 ├── daemon/     # Python + iroh P2P node & local Unix socket bridge
 ├── indexer/    # Directory manifest watcher & SQLite FTS5 federated search
 ├── viewer/     # Unified 3-pane Agora Portal (file tree, sandboxed HTML/CSS/JS viewer, peer chat, & local LLM)
 └── scripts/    # Base OS provisioning & Debian live-build ISO automation
-
+```
 ---
 
 ## Core Components
-The Isolation Cage (sandbox/): Moves the host's physical network interface into an isolated Linux network namespace (agora-ns) behind a default-drop nftables firewall. The Cinnamon desktop has no direct route to the internet and communicates with the network strictly over a local Unix socket.
+The Isolation Cage (sandbox): Moves the host's physical network interface into an isolated Linux network namespace (agora-ns) behind a default-drop nftables firewall. The Cinnamon desktop has no direct route to the internet and communicates with the network strictly over a local Unix socket.
 
-The P2P Daemon (daemon/): Runs as an unprivileged agora-net user inside the cage, exposing /var/lib/agora/public (mounted read-only) over direct, encrypted QUIC streams.
+The P2P Daemon (daemon): Runs as an unprivileged agora-net user inside the cage, exposing /var/lib/agora/public (mounted read-only) over direct, encrypted QUIC streams.
 
-Federated Discovery (indexer/): Lightweight manifest indexing with SQLite FTS5, allowing users and businesses to be discovered without a single centralized server controlling the network.
+Federated Discovery (indexer): Lightweight manifest indexing with SQLite FTS5, allowing users and businesses to be discovered without a single centralized server controlling the network.
 
-The Agora Portal (viewer/): A dedicated desktop interface combining your local ~/Public directory, a sandboxed peer browser, peer-to-peer chat, and an offline local LLM assistant for system and Debian help.
+The Agora Portal (viewer): A dedicated desktop interface combining your local ~/Public directory, a sandboxed peer browser, peer-to-peer chat, and an offline local LLM assistant for system and Debian help.
 
 Disposable Compatibility: Planned offline, containerized Wine execution for running legacy Windows applications without exposing the host system.
 
@@ -54,15 +48,15 @@ Disposable Compatibility: Planned offline, containerized Wine execution for runn
 ## Project Status
 [x] Day 0: Lean Debian 13 + Cinnamon golden base
 
-[x] Module 1 (sandbox/): Persistent agora-ns network isolation cage, nftables default-drop firewall, and read-only ~/Public mount
+[x] Module 1 (sandbox): Persistent agora-ns network isolation cage, nftables default-drop firewall, and read-only ~/Public mount
 
-[ ] Module 2 (daemon/): Python + iroh P2P publisher and Unix socket bridge
+[ ] Module 2 (daemon): Python + iroh P2P publisher and Unix socket bridge
 
-[ ] Module 3 (indexer/): Manifest watcher and federated SQLite FTS5 search
+[ ] Module 3 (indexer): Manifest watcher and federated SQLite FTS5 search
 
-[ ] Module 4 (viewer/): Unified 3-pane Agora Portal GUI + offline local LLM helper
+[ ] Module 4 (viewer): Unified 3-pane Agora Portal GUI + offline local LLM helper
 
-[ ] Module 5 (scripts/): Automated live-build bootable ISO compilation
+[ ] Module 5 (scripts): Automated live-build bootable ISO compilation
 
 ---
 
