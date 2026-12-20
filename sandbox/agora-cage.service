@@ -1,0 +1,12 @@
+[Unit]
+Description=Agora OS Network Isolation Cage
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/agora-setup-cage.sh
+
+[Install]
+WantedBy=multi-user.target
