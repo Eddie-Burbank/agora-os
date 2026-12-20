@@ -6,7 +6,7 @@ Agora OS is a Debian-based Linux operating system designed around a simple premi
 
 ---
 
-## The Manifesto
+# The Manifesto
 
 The modern web has been reduced to a handful of corporate landlords, surveillance capitalism, and bloated cloud infrastructure. Publishing a simple webpage, sharing music, or running a small business storefront shouldn't require monthly SaaS rent, ad-tech trackers, or handing your identity over to a third-party platform.
 
@@ -19,7 +19,7 @@ The modern web has been reduced to a handful of corporate landlords, surveillanc
 
 ---
 
-## Architecture & Repository Layout
+# Architecture & Repository Layout
 
 Agora OS is built modularly on top of a minimal Debian 13 + Cinnamon base and deployed into `/opt/agora/` with runtime state isolated under `/var/lib/agora/` and `/run/agora/`:
 
@@ -34,7 +34,7 @@ agora-os/
 ```
 ---
 
-## Core Components
+# Core Components
 1. The Isolation Cage (sandbox/)
 Moves the host's physical network interface into an isolated Linux network namespace (agora-ns) behind a default-drop nftables firewall (agora-ns.nft). The Cinnamon desktop has no direct route to the internet and communicates with the P2P network strictly over a local Unix domain socket (/run/agora/daemon.sock). Your ~/Agora directory is bind-mounted read-only to /var/lib/agora/public with default POSIX ACLs (setfacl) so newly dropped files are automatically readable by the unprivileged agora-net daemon user without exposing the rest of your home directory.
 
@@ -75,10 +75,10 @@ A unified, dark-mode 3-pane PyQt6 + QtWebEngine desktop hub running completely o
 
 ---
 
-## Agora OS — Development Roadmap
+# Agora OS — Development Roadmap
 A living blueprint for building Agora OS: an offline-first, tracker-free Debian 13 (Trixie) desktop with native encrypted P2P publishing.
 
-# Phase 1: Core Foundation (Complete)
+## Phase 1: Core Foundation (Complete)
 [x] Day 0 — Base Image: Minimal Debian 13 (Trixie) + Cinnamon desktop environment with VirtualBox dev workflow.
 
 [x] Module 1 — Isolation Boundary (sandbox/):
@@ -111,7 +111,7 @@ A living blueprint for building Agora OS: an offline-first, tracker-free Debian 
 
 - Unified 3-pane PyQt6 + QtWebEngine desktop interface (local file list & peer crawler, federated search & sandboxed HTML viewer, node identity & activity log).
 
-# Phase 2: Protocol Upgrades, Media, Mail & Hardening (In Progress)
+## Phase 2: Protocol Upgrades, Media, Mail & Hardening (In Progress)
 Upgrading agora/1 from small UTF-8 text payloads to byte-range media streaming, async P2P communication, and hardened system services.
 
 [x] Byte-Range Media Streaming (agora/1 + Loopback HTTP 206 Bridge):
@@ -154,7 +154,7 @@ Upgrading agora/1 from small UTF-8 text payloads to byte-range media streaming, 
 
 - Lightweight encrypted real-time messaging over agora/1 docked in the Agora Portal.
 
-# Phase 3: Offline AI & Legacy App Compatibility
+## Phase 3: Offline AI & Legacy App Compatibility
 [ ] Offline Local LLM Helper:
 
 - Integrate a lightweight local inference backend (e.g., Ollama / llama.cpp) running strictly offline on the host desktop.
@@ -165,7 +165,7 @@ Upgrading agora/1 from small UTF-8 text payloads to byte-range media streaming, 
 
 - Disposable, completely offline Wine/containerized execution sandbox (e.g., Bubblewrap / Firejail + dedicated Wine prefix) for running legacy Windows .exe applications without network access or write access to the host home directory.
 
-# Phase 4: OS Polish, Desktop Experience & Base Apps
+## Phase 4: OS Polish, Desktop Experience & Base Apps
 [ ] Brutalist Dark-Mode Identity:
 
 - Solid black wallpaper, dark-mode Cinnamon panels/menus, dark-green accent palette, and matching Qt/GTK themes across all pre-installed apps.
@@ -182,7 +182,7 @@ Upgrading agora/1 from small UTF-8 text payloads to byte-range media streaming, 
 
 - Build reproducible hybrid live/install ISOs using Debian 13's live-build toolchain (auto/ and config/ trees with includes.chroot and custom package lists).
 
-# Phase 5: Seed Network & v0.1 Public Beta
+## Phase 5: Seed Network & v0.1 Public Beta
 [ ] Multi-Node Seed Testbed:
 
 - Spin up 3 persistent test VMs (one full Cinnamon desktop + two lightweight headless Debian CLI seed nodes) so first-time testers immediately have live content to crawl and search.
@@ -195,7 +195,7 @@ Upgrading agora/1 from small UTF-8 text payloads to byte-range media streaming, 
 
 - Open community testing on Linux/privacy forums for real-world NAT traversal, firewall auditing, and usability feedback.
 
-# Phase 6: Mobile Companion Client (Android)
+## Phase 6: Mobile Companion Client (Android)
 For a decentralized network to grow into a truly universal alternative to the server-based internet, it cannot live solely on desktops. Expanding Agora to Android is the logical next step—allowing users to pull files, browse hosted pages, and stream media from their own home nodes or peers anywhere they go.
 
 Because Agora's transport layer is built on iroh-ffi, the core networking technology remains identical: the exact same Rust QUIC engine, agora/1 ALPN protocol, and EndpointTicket format are simply wrapped under a native Kotlin layer using uniffi-rs bindings. No protocol rewrites, no central relay servers, and no separate mobile backend.
