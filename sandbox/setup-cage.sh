@@ -23,12 +23,12 @@ mkdir -p "$SOCKET_DIR"
 chown agora-net:agora "$SOCKET_DIR"
 chmod 0770 "$SOCKET_DIR"
 
-echo "[3/5] Setting up read-only bind mount for $DESKTOP_HOME/Public..."
-mkdir -p "$DESKTOP_HOME/Public" "$SANDBOX_PUBLIC"
-chown "$DESKTOP_USER:$DESKTOP_USER" "$DESKTOP_HOME/Public"
+echo "[3/5] Setting up read-only bind mount for $DESKTOP_HOME/Agora..."
+mkdir -p "$DESKTOP_HOME/Agora"/{My-Sites,Videos,Pictures,Documents,Music,Software} "$SANDBOX_PUBLIC"
+chown -R "$DESKTOP_USER:$DESKTOP_USER" "$DESKTOP_HOME/Agora"
 
 if ! mountpoint -q "$SANDBOX_PUBLIC"; then
-    mount --bind "$DESKTOP_HOME/Public" "$SANDBOX_PUBLIC"
+    mount --bind "$DESKTOP_HOME/Agora" "$SANDBOX_PUBLIC"
     mount -o remount,ro,bind,nosuid,nodev,noexec "$SANDBOX_PUBLIC"
 fi
 

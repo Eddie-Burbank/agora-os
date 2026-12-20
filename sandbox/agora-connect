@@ -5,18 +5,52 @@ NS_NAME="agora-ns"
 
 if [[ $# -eq 0 ]]; then
     echo "Usage: agora-connect <command> [args...]"
-    echo "Example: agora-connect apt update"
+    echo "       agora-connect firefox-esr [--ephemeral] [--gui]"
     exit 1
 fi
 
-# Escalate to root automatically if called without sudo
-if [[ $EUID -ne 0 ]]; then
-    exec sudo "$0" "$@"
+if [[ "$1" == "firefox" || "$1" == "firefox-esr" ]]; then
+    shift
+    TARGET_USER="${SUDO_USER:-$(id -nu 1000)}"
+    TARGET_UID="$(id -u "$TARGET_USER")"
+    TARGET_HOME="$(getent passwd "$TARGET_USER" | cut -d: -f6)"
+    TARGET_DISPLAY="${DISPLAY:-:0}"
+    TARGET_XAUTH="${XAUTHORITY:-$TARGET_HOME/.Xauthority}"
+
+    EPHEMERAL=false
+    SHOW_NOTICE=false
+    EXTRA_ARGS=()
+
+    for arg in "$@"; do
+        case "$arg" in
+            --ephemeral) EPHEMERAL=true ;;
+            --gui)       SHOW_NOTICE=true ;;
+            *)           EXTRA_ARGS+=("$arg") ;;
+        esac
+    done
+
+    if [[ "$SHOW_NOTICE" == true ]] && command -v zenity >/dev/null 2>&1; then
+        zenity --info \
+            --title="Agora OS // Clearnet Bridge" \
+            --width=440 \
+            --text="<b>Sandboxed Clearnet Session</b>\n\n• This browser is isolated inside Firejail and the <b>agora-ns</b> network namespace.\n• This is the only active outgoing clearnet connection on your system.\n• All network connections are terminated when the browser closes.\n\n<i>Tip: For a disposable, burn-after-reading session, run:</i>\n<tt>agora-connect firefox-esr --ephemeral</tt>" \
+            2>/dev/null || true
+    fi
+
+    if [[ "$EPHEMERAL" == true ]]; then
+        FIREJAIL_HOME_ARG="--private"
+    else
+        FIREFOX_HOME="$TARGET_HOME/.agora-firefox"
+        sudo -u "$TARGET_USER" mkdir -p "$FIREFOX_HOME"
+        FIREJAIL_HOME_ARG="--private=$FIREFOX_HOME"
+    fi
+
+    exec sudo ip netns exec "$NS_NAME" \
+        sudo -u "$TARGET_USER" \
+        env DISPLAY="$TARGET_DISPLAY" \
+            XAUTHORITY="$TARGET_XAUTH" \
+            XDG_RUNTIME_DIR="/run/user/$TARGET_UID" \
+        firejail --apparmor "$FIREJAIL_HOME_ARG" firefox-esr --no-remote "${EXTRA_ARGS[@]}"
 fi
 
-if ! ip netns list | grep -qw "$NS_NAME"; then
-    echo "Error: Network namespace '$NS_NAME' is not active."
-    exit 1
-fi
-
-exec ip netns exec "$NS_NAME" "$@"
+exec sudo ip netns exec "$NS_NAME" "$@"
