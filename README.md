@@ -143,6 +143,8 @@ Because Agora's transport layer is built on `iroh-ffi`, the core networking tech
   * Intercept `agora://` requests inside Android's native `WebView` to render hosted HTML sites and images directly over QUIC.
   * Pipe `agora/1` byte-range streams into Media3 / ExoPlayer for on-the-fly audio and video playback without filling up phone storage.
 
+(Verified against the iroh-ffi Kotlin documentation—the Kotlin bindings are generated via uniffi-rs from the same Rust core as the Python bindings and mirror the same endpoint, ticket, and lifecycle patterns.)
+
 ---
 
 ## License
