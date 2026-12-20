@@ -1,0 +1,111 @@
+from pathlib import Path
+
+SOCKET_PATH = "/run/agora/daemon.sock"
+STREAM_CHUNK_SIZE = 512 * 1024  # 512 KB per range read
+
+PROFILE_DIR = Path.home() / ".config" / "agora"
+PROFILE_PATH = PROFILE_DIR / "profile.json"
+AVATAR_EXTS = (".png", ".jpg", ".jpeg", ".webp")
+MAX_AVATAR_DIM = 256
+MAX_AVATAR_BYTES = 128 * 1024
+MAX_USERNAME_LEN = 32
+MAX_BIO_LEN = 280
+
+AUDIO_EXTS = (".mp3", ".flac", ".ogg", ".wav", ".m4a", ".opus", ".aac")
+VIDEO_EXTS = (".mp4", ".webm", ".mkv", ".ogv", ".mov")
+IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg")
+
+HOME_HTML = (
+    "<body style='background:#121212;color:#e0e0e0;font-family:sans-serif;padding:24px;'>"
+    "<h2 style='color:#35a854;'>Agora Portal</h2>"
+    "<p>Your desktop is offline. Pick a local file on the left, paste an "
+    "<code>agora://</code> address, saved petname, or peer ticket above, or search your index.</p>"
+    "</body>"
+)
+
+DARK_STYLE = """
+QMainWindow, QWidget, QDialog {
+    background-color: #121212;
+    color: #e0e0e0;
+    font-family: 'Liberation Sans', sans-serif;
+    font-size: 13px;
+}
+QLineEdit, QListWidget, QTreeWidget, QTextEdit, QComboBox {
+    background-color: #1a1a1a;
+    color: #e0e0e0;
+    border: 1px solid #2e2e2e;
+    padding: 6px;
+}
+QComboBox::drop-down {
+    border: none;
+    width: 22px;
+}
+QComboBox QAbstractItemView {
+    background-color: #1a1a1a;
+    color: #e0e0e0;
+    border: 1px solid #35a854;
+    selection-background-color: #2b593f;
+    selection-color: #ffffff;
+}
+QHeaderView::section {
+    background-color: #1f1f1f;
+    color: #b0b0b0;
+    border: 1px solid #2e2e2e;
+    padding: 5px 6px;
+    font-weight: bold;
+}
+QListWidget::item:selected, QTreeWidget::item:selected {
+    background-color: #2b593f;
+    color: #ffffff;
+}
+QPushButton {
+    background-color: #222222;
+    color: #e0e0e0;
+    border: 1px solid #3a3a3a;
+    padding: 6px 10px;
+}
+QPushButton:hover {
+    background-color: #2b593f;
+    border-color: #35a854;
+}
+QPushButton:disabled {
+    color: #666666;
+    border-color: #262626;
+    background-color: #181818;
+}
+QCheckBox {
+    spacing: 8px;
+    padding: 2px 0;
+}
+QCheckBox::indicator {
+    width: 14px;
+    height: 14px;
+    border: 1px solid #3a3a3a;
+    background-color: #1a1a1a;
+}
+QCheckBox::indicator:checked {
+    background-color: #35a854;
+    border-color: #35a854;
+}
+QLabel#sectionHeader {
+    font-weight: bold;
+    color: #35a854;
+    padding: 4px 0;
+}
+QTabWidget::pane {
+    border: 1px solid #2e2e2e;
+    background-color: #121212;
+}
+QTabBar::tab {
+    background-color: #1a1a1a;
+    color: #b0b0b0;
+    border: 1px solid #2e2e2e;
+    padding: 7px 14px;
+    margin-right: 2px;
+}
+QTabBar::tab:selected {
+    background-color: #2b593f;
+    color: #ffffff;
+    border-color: #35a854;
+}
+"""
