@@ -45,18 +45,85 @@ Disposable Compatibility: Planned offline, containerized Wine execution for runn
 
 ---
 
-## Project Status
-[x] Day 0: Lean Debian 13 + Cinnamon golden base
+# Agora OS — Development Roadmap
 
-[x] Module 1 (sandbox): Persistent agora-ns network isolation cage, nftables default-drop firewall, and read-only ~/Public mount
+A living blueprint for building **Agora OS**: an offline-first, tracker-free Debian 13 (Trixie) desktop with native encrypted P2P publishing.
 
-[ ] Module 2 (daemon): Python + iroh P2P publisher and Unix socket bridge
+---
 
-[ ] Module 3 (indexer): Manifest watcher and federated SQLite FTS5 search
+## Phase 1: Core Foundation (Complete)
 
-[ ] Module 4 (viewer): Unified 3-pane Agora Portal GUI + offline local LLM helper
+* [x] **Day 0 — Base Image:** Minimal Debian 13 (Trixie) + Cinnamon desktop environment with VirtualBox dev workflow.
+* [x] **Module 1 — Isolation Boundary (`sandbox/`):**
+  * Persistent `agora-ns` Linux network namespace isolating the physical NIC from the desktop.
+  * Default-drop `nftables` firewall inside `agora-ns` (`agora-ns.nft`).
+  * Read-only bind mount of `~/Public` to `/var/lib/agora/public` for the unprivileged `agora-net` user.
+  * Boot persistence via `agora-cage.service`.
+  * `agora-connect` CLI wrapper for intentional, auditable network access (e.g., `agora-connect apt update`).
+* [x] **Module 2 — P2P Daemon & Bridge (`daemon/`):**
+  * Persistent cryptographic node identity (`SecretKey`) and shareable `EndpointTicket` via `iroh_ffi` over encrypted QUIC streams (`agora/1` ALPN).
+  * Local Unix socket bridge (`/run/agora/daemon.sock`) allowing the offline desktop to talk to the caged daemon.
+  * CLI control utility (`agora_ctl.py`) and verified two-node QUIC file transfer.
+* [x] **Module 3 — Federated Indexer (`indexer/`):**
+  * Manifest builder scanning `~/Public` for filenames, HTML `<title>` tags, and text snippets.
+  * Zero-dependency SQLite FTS5 full-text search across local and crawled remote peers (`reindex`, `crawl`, `search`).
+* [x] **Module 4 — Agora Portal v0.1 (`viewer/`):**
+  * Unified 3-pane PyQt6 + QtWebEngine desktop interface (local file tree & peer crawler, federated search & sandboxed HTML viewer, node identity & activity log).
 
-[ ] Module 5 (scripts): Automated live-build bootable ISO compilation
+---
+
+## Phase 2: Protocol Upgrades, Media & Portal Features
+
+Upgrading `agora/1` from small UTF-8 text payloads to full binary streaming, rich media, and direct peer communication.
+
+* [ ] **Binary Byte-Range Streaming (`agora/1` v2):**
+  * Replace JSON-wrapped text reads with raw binary chunk streaming over QUIC.
+  * Support byte-range requests so peers can stream large audio/video files on the fly without downloading the entire file to disk.
+* [ ] **Downloads & View-Only Controls:**
+  * Dedicated **Download** action in the Portal saving streamed files cleanly to `~/Downloads`.
+  * Optional per-file / per-folder `.agora-meta.json` flag (e.g., `"downloadable": false`) to hide download controls and disable right-click saving in the Portal for view-only galleries or streams *(UX-level intent signal, not DRM)*.
+* [ ] **Custom `agora://` URL Scheme & Native Media Player:**
+  * Register a custom `agora://<endpoint_id>/<path>` handler inside `QWebEngineView` backed by `/run/agora/daemon.sock`.
+  * Enables multi-file websites (CSS, embedded `<img>`, relative links), integrated image viewing, and direct HTML5 `<video>` / `<audio>` P2P streaming inside the center pane.
+* [ ] **Peer-to-Peer Chat:**
+  * Lightweight encrypted messaging over `agora/1` docked in the right pane of the Agora Portal.
+* [ ] **Daemon `systemd` Integration & Hardening:**
+  * Package `agora_daemon.py` into `/opt/agora/` with a dedicated `agora-daemon.service` that starts automatically after `agora-cage.service`.
+  * Lock down system scripts, firewall rules, and daemon files with strict `root:root` ownership and read-only permissions (protecting against accidental edits or compromised user-space apps while preserving admin control).
+
+---
+
+## Phase 3: Offline AI & Legacy App Compatibility
+
+* [ ] **Offline Local LLM Helper:**
+  * Integrate a lightweight local inference backend (e.g., Ollama / `llama.cpp`) running strictly offline on the host desktop.
+  * Dock an interactive **System Helper** tab in the Portal's right pane for offline Debian troubleshooting, `agora-connect` usage, and HTML/publishing help.
+* [ ] **Isolated Native Wine Integration:**
+  * Disposable, completely offline Wine/containerized execution sandbox (e.g., Bubblewrap / Firejail + dedicated Wine prefix) for running legacy Windows `.exe` applications without network access or write access to the host home directory.
+
+---
+
+## Phase 4: OS Polish, Desktop Experience & Base Apps
+
+* [ ] **Brutalist Dark-Mode Identity:**
+  * Solid black wallpaper, dark-mode Cinnamon panels/menus, dark-green accent palette, and matching Qt/GTK themes across all pre-installed apps.
+  * Custom GRUB/Plymouth boot splash and Agora Portal desktop launcher/autostart.
+* [ ] **Curated Base Applications:**
+  * Strip unnecessary telemetry/bloat from the base Debian 13 install.
+  * Pre-install essential offline-friendly tools (lightweight text/code editor, media player, archive manager, terminal, basic image editor) so the OS is immediately usable out of the box.
+* [ ] **Automated Bootable ISO (`scripts/`):**
+  * Build reproducible hybrid live/install ISOs using Debian 13's `live-build` toolchain (`auto/` and `config/` trees with `includes.chroot` and custom package lists).
+
+---
+
+## Phase 5: Seed Network & v0.1 Public Beta
+
+* [ ] **Multi-Node Seed Testbed:**
+  * Spin up 3 persistent test VMs (one full Cinnamon desktop + two lightweight headless Debian CLI seed nodes) so first-time testers immediately have live content to crawl and search.
+  * **Proof-of-Concept Software Node:** Host a curated mini-repository of 10–15 lightweight `.deb` tools (with `dpkg-scanpackages` metadata) or standalone AppImages on one seed node to demonstrate decentralized software distribution.
+* [ ] **v0.1 Beta Release:**
+  * Publish signed ISO checksums (`SHA512SUMS`), a quick-start VM testing guide, and initial seed node tickets.
+  * Open community testing on Linux/privacy forums for real-world NAT traversal, firewall auditing, and usability feedback.
 
 ---
 
