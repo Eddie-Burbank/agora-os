@@ -35,24 +35,6 @@ agora-os/
 ├── viewer/     # Modular 3-pane Agora Portal (agora_portal.py + portal/: browser, PDF/media bridge, mail, chat, contacts, onboarding)
 └── scripts/    # Base OS provisioning & Debian 13 live-build ISO automation (upcoming v0.01 beta)
 ```
-
----
-
-# Project Development Progress Screenshots
-
-<img width="100%" alt="1" src="https://github.com/user-attachments/assets/90b9a250-07b6-4713-ad89-b320ab65cda7" />
-<img width="100%" alt="2" src="https://github.com/user-attachments/assets/75ee33b5-b633-42ac-ae9b-51fbba64d16e" />
-<img width="100%" alt="3" src="https://github.com/user-attachments/assets/9c2877ef-c298-4c18-8165-6f9bf225df1b" />
-<img width="100%" alt="4" src="https://github.com/user-attachments/assets/c224544b-6315-4740-ab09-fa29b608d1b8" />
-<img width="100%" alt="5" src="https://github.com/user-attachments/assets/e9c31e49-67e8-4bd2-9872-461bdc0cde40" />
-<img width="100%" alt="6" src="https://github.com/user-attachments/assets/cea8560b-4012-4d7f-a453-5a15e764efae" />
-<img wwidth="100%" alt="7" src="https://github.com/user-attachments/assets/4acf29e2-1f4f-4418-96f1-3541dfa61273" />
-<img width="100%" alt="8" src="https://github.com/user-attachments/assets/95cbf33b-3a92-42d3-a7a8-22b2afb6f873" />
-<img width="100%" alt="9" src="https://github.com/user-attachments/assets/9f1e1fdd-4e3e-4246-922a-ac573f692986" />
-<img width="100%" alt="10" src="https://github.com/user-attachments/assets/637bff10-03e3-4cb7-a8e0-26a1b634417a" />
-<img width="100%" alt="11" src="https://github.com/user-attachments/assets/edffe5b1-17c3-481a-ad98-693f99973c02" />
-<img width="100%" alt="12" src="https://github.com/user-attachments/assets/67ba86f0-bfed-4526-baa1-f4665ae4c6f7" />
-
 ---
 
 # Technical Deep Dive: The Hardened Network Stack
@@ -136,6 +118,23 @@ A dark-mode 3-pane PyQt6 + QtWebEngine desktop hub running completely offline on
 
 ### 6. The Hardened Clearnet Bridge (`agora-connect` + Firefox)
 When you intentionally need to reach the legacy clearnet, `agora-connect` punches a single, temporary, process-scoped hole through `agora-ns`. Firefox runs inside a `firejail` sandbox with `mozilla.cfg`, `policies.json` (telemetry stripped, WebRTC/fingerprinting hardened), optional disposable profiles, and uBlock Origin pre-installed.
+
+---
+
+# Project Development Progress Screenshots
+
+<img width="100%" alt="1" src="https://github.com/user-attachments/assets/90b9a250-07b6-4713-ad89-b320ab65cda7" />
+<img width="100%" alt="2" src="https://github.com/user-attachments/assets/75ee33b5-b633-42ac-ae9b-51fbba64d16e" />
+<img width="100%" alt="3" src="https://github.com/user-attachments/assets/9c2877ef-c298-4c18-8165-6f9bf225df1b" />
+<img width="100%" alt="4" src="https://github.com/user-attachments/assets/c224544b-6315-4740-ab09-fa29b608d1b8" />
+<img width="100%" alt="5" src="https://github.com/user-attachments/assets/e9c31e49-67e8-4bd2-9872-461bdc0cde40" />
+<img width="100%" alt="6" src="https://github.com/user-attachments/assets/cea8560b-4012-4d7f-a453-5a15e764efae" />
+<img wwidth="100%" alt="7" src="https://github.com/user-attachments/assets/4acf29e2-1f4f-4418-96f1-3541dfa61273" />
+<img width="100%" alt="8" src="https://github.com/user-attachments/assets/95cbf33b-3a92-42d3-a7a8-22b2afb6f873" />
+<img width="100%" alt="9" src="https://github.com/user-attachments/assets/9f1e1fdd-4e3e-4246-922a-ac573f692986" />
+<img width="100%" alt="10" src="https://github.com/user-attachments/assets/637bff10-03e3-4cb7-a8e0-26a1b634417a" />
+<img width="100%" alt="11" src="https://github.com/user-attachments/assets/edffe5b1-17c3-481a-ad98-693f99973c02" />
+<img width="100%" alt="12" src="https://github.com/user-attachments/assets/67ba86f0-bfed-4526-baa1-f4665ae4c6f7" />
 
 ---
 
