@@ -5,6 +5,7 @@ import json
 import mimetypes
 import os
 import sys
+import time
 import traceback
 from pathlib import Path
 import iroh
@@ -14,6 +15,72 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 from indexer import agora_index  # noqa: E402
 from mail import agora_mail  # noqa: E402
+from chat import agora_chat  # noqa: E402
+
+CHAT_MGR = agora_chat.ChatManager()
+
+
+def _current_ticket(endpoint) -> str:
+    try:
+        return str(iroh.EndpointTicket.from_addr(endpoint.addr()))
+    except Exception:
+        return ""
+
+
+def _verified_sender_ticket(ticket_str: str, expected_id: str) -> str:
+    t = str(ticket_str or "").strip()
+    if not t or not expected_id:
+        return ""
+    try:
+        addr = iroh.EndpointTicket.from_string(t).endpoint_addr()
+        return t if str(addr.id()) == expected_id else ""
+    except Exception:
+        return ""
+
+
+from urllib.parse import urlparse
+
+
+def _parse_chat_invite(raw_target: str) -> tuple[str, str]:
+    t = str(raw_target or "").strip()
+    if not t:
+        return "", ""
+    if t.lower().startswith("agora://"):
+        parsed = urlparse(t)
+        if parsed.netloc.lower() == "chat":
+            parts = [p.strip() for p in parsed.path.lstrip("/").split("/", 1)]
+            host = parts[0] if parts else ""
+            room = parts[1].strip("/") if len(parts) > 1 else ""
+            return host, agora_chat.normalize_room_id(room)
+    if t.lower().startswith("endpoint") and "/" in t:
+        host, room = t.split("/", 1)
+        return host.strip(), agora_chat.normalize_room_id(room.strip("/"))
+    if t.startswith("@"):
+        return t[1:].strip(), ""
+    return t, ""
+
+
+def _resolve_chat_target(raw_target: str) -> dict | None:
+    host, _ = _parse_chat_invite(raw_target)
+    if not host:
+        return None
+    if host.lower().startswith("endpoint"):
+        try:
+            addr = iroh.EndpointTicket.from_string(host).endpoint_addr()
+            eid = str(addr.id() if callable(getattr(addr, "id", None)) else addr.id)
+            return {"endpoint_id": eid, "ticket": host, "alias": ""}
+        except Exception:
+            return None
+    resolved = agora_index.resolve_peer(host)
+    if resolved and resolved.get("ticket"):
+        ticket_str = str(resolved["ticket"]).strip()
+        try:
+            addr = iroh.EndpointTicket.from_string(ticket_str).endpoint_addr()
+            eid = str(resolved.get("endpoint_id") or (addr.id() if callable(getattr(addr, "id", None)) else addr.id))
+            return {**resolved, "endpoint_id": eid, "ticket": ticket_str}
+        except Exception:
+            return None
+    return None
 
 SOCKET_PATH = "/run/agora/daemon.sock"
 PUBLIC_DIR = Path("/var/lib/agora/public").resolve()
@@ -234,6 +301,48 @@ def process_local_request(
             "count": len(results),
             "results": results,
         }
+    if cmd == "chat_list":
+        if is_remote and remote_id and agora_index.get_block_scope(remote_id) in ("all", "comms"):
+            return {"ok": False, "error": "Comms blocked by host"}
+        if is_remote and not prof["chat_online"]:
+            return {"ok": False, "error": "Host is in DND / Comms offline"}
+        return CHAT_MGR.remote_list_rooms(endpoint_id, prof["username"])
+    if cmd in ("chat_join", "chat_poll", "chat_post"):
+        if not is_remote or not remote_id:
+            return {"ok": False, "error": "Authenticated remote peer required"}
+        if agora_index.get_block_scope(remote_id) in ("all", "comms"):
+            return {"ok": False, "error": "Comms blocked by host"}
+        if not prof["chat_online"]:
+            return {"ok": False, "error": "Host is in DND / Comms offline"}
+        room_id = str(req.get("room_id", ""))
+        sender_handle = str(req.get("sender_handle", ""))
+        verified_ticket = _verified_sender_ticket(str(req.get("sender_ticket", "")), remote_id)
+        if cmd == "chat_join":
+            return CHAT_MGR.remote_join(room_id, remote_id, sender_handle, verified_ticket)
+        if cmd == "chat_poll":
+            return CHAT_MGR.remote_poll(
+                room_id,
+                remote_id,
+                sender_handle,
+                verified_ticket,
+                since_seq=req.get("since_seq", 0),
+            )
+        return CHAT_MGR.remote_post(
+            room_id,
+            remote_id,
+            sender_handle,
+            verified_ticket,
+            str(req.get("text", "")),
+            str(req.get("client_msg_id", "")),
+        )
+    if cmd == "chat_leave":
+        if not is_remote or not remote_id:
+            return {"ok": True}
+        return CHAT_MGR.remote_leave(
+            str(req.get("room_id", "")),
+            remote_id,
+            str(req.get("sender_handle", "")),
+        )
     if cmd == "mail_deliver":
         envelope = req.get("envelope", {})
         sender_id = str(envelope.get("sender_id") or "")
@@ -254,41 +363,202 @@ def process_local_request(
     return {"ok": False, "error": f"Unknown peer command: {cmd}"}
 
 
+_HANDSHAKE_LOG_STATE: dict[str, tuple[float, int]] = {}
+
+
+def _safe_call_str(obj, attr: str) -> str:
+    val = getattr(obj, attr, None)
+    try:
+        if callable(val):
+            val = val()
+        return str(val) if val is not None else ""
+    except Exception:
+        return ""
+
+
+def _addr_peer_id(addr) -> str:
+    return _safe_call_str(addr, "id")
+
+
+async def _safe_await_str(obj, attr: str, timeout: float = 1.0) -> str:
+    val = getattr(obj, attr, None)
+    try:
+        if callable(val):
+            val = val()
+        if hasattr(val, "__await__"):
+            val = await asyncio.wait_for(val, timeout=timeout)
+        return str(val) if val is not None else ""
+    except Exception:
+        return ""
+
+
+def _log_handshake_warning(raddr: str, laddr: str, err: Exception) -> None:
+    now = time.monotonic()
+    msg = repr(err)
+    key = f"{raddr}|{msg}"
+    last_ts, suppressed = _HANDSHAKE_LOG_STATE.get(key, (0.0, 0))
+    if now - last_ts < 30.0:
+        _HANDSHAKE_LOG_STATE[key] = (last_ts, suppressed + 1)
+        return
+    _HANDSHAKE_LOG_STATE[key] = (now, 0)
+    if len(_HANDSHAKE_LOG_STATE) > 256:
+        oldest = sorted(_HANDSHAKE_LOG_STATE.items(), key=lambda kv: kv[1][0])[:128]
+        for k, _ in oldest:
+            _HANDSHAKE_LOG_STATE.pop(k, None)
+    suffix = f" (suppressed {suppressed} similar)" if suppressed else ""
+    print(
+        f"[agora-daemon] Incoming handshake ignored from={raddr or '?'} "
+        f"local={laddr or '?'}: {msg}{suffix}",
+        file=sys.stderr,
+        flush=True,
+    )
+
+
+async def _handle_peer_stream(
+    stream,
+    endpoint_id: str,
+    remote_id: str,
+    sem: asyncio.Semaphore,
+):
+    async with sem:
+        try:
+            recv = stream.recv()
+            send = stream.send()
+            raw = await asyncio.wait_for(recv.read_to_end(65536), timeout=15.0)
+            req = json.loads(raw.decode("utf-8"))
+            resp = process_local_request(req, endpoint_id, is_remote=True, remote_id=remote_id)
+            await send.write_all(json.dumps(resp).encode("utf-8"))
+            await send.finish()
+        except Exception as e:
+            print(
+                f"[agora-daemon] Peer stream error ({remote_id[:8] or '?'}): {e!r}",
+                file=sys.stderr,
+                flush=True,
+            )
+
+
 async def handle_peer_connection(incoming, endpoint_id: str):
+    raddr = await _safe_await_str(incoming, "remote_addr")
+    laddr = await _safe_await_str(incoming, "local_addr")
     try:
         accepting = await incoming.accept()
         conn = await accepting.connect()
-        remote_id = _extract_remote_id(conn)
-        stream = await conn.accept_bi()
-        recv = stream.recv()
-        send = stream.send()
+    except Exception as e:
+        _log_handshake_warning(raddr, laddr, e)
+        return
 
-        raw = await recv.read_to_end(65536)
-        req = json.loads(raw.decode("utf-8"))
-        resp = process_local_request(req, endpoint_id, is_remote=True, remote_id=remote_id)
-
-        await send.write_all(json.dumps(resp).encode("utf-8"))
-        await send.finish()
-
-        # Keep send/stream/conn alive until the peer finishes reading and closes
-        closed_fn = getattr(conn, "closed", None)
-        res = None
-        if callable(closed_fn):
+    remote_id = _extract_remote_id(conn)
+    sem = asyncio.Semaphore(32)
+    active_tasks: set[asyncio.Task] = set()
+    try:
+        while True:
             try:
-                res = closed_fn()
+                stream = await asyncio.wait_for(conn.accept_bi(), timeout=180.0)
             except Exception:
-                res = None
-        if hasattr(res, "__await__"):
+                break
+            task = asyncio.create_task(_handle_peer_stream(stream, endpoint_id, remote_id, sem))
+            active_tasks.add(task)
+            task.add_done_callback(active_tasks.discard)
+    finally:
+        if active_tasks:
             try:
-                await asyncio.wait_for(res, timeout=5.0)
+                await asyncio.wait_for(
+                    asyncio.gather(*list(active_tasks), return_exceptions=True),
+                    timeout=5.0,
+                )
             except Exception:
                 pass
-        else:
-            await asyncio.sleep(2.0)
-    except Exception as e:
-            print(f"[agora-daemon] Peer request error: {e!r}", file=sys.stderr, flush=True)
-            traceback.print_exc()
-            sys.stderr.flush()
+
+
+class PeerConnectionPool:
+    """Reuses authenticated iroh QUIC connections per peer with per-peer dial locking."""
+
+    def __init__(self, idle_ttl: float = 120.0):
+        self._idle_ttl = idle_ttl
+        self._conns: dict[str, tuple[object, float]] = {}
+        self._locks: dict[str, asyncio.Lock] = {}
+
+    def _lock_for(self, key: str) -> asyncio.Lock:
+        lock = self._locks.get(key)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._locks[key] = lock
+        return lock
+
+    @staticmethod
+    def _is_alive(conn) -> bool:
+        fn = getattr(conn, "close_reason", None)
+        if callable(fn):
+            try:
+                return fn() is None
+            except Exception:
+                return False
+        return True
+
+    def _drop(self, key: str, expected=None) -> None:
+        cur = self._conns.get(key)
+        if cur is None:
+            return
+        if expected is not None and cur[0] is not expected:
+            return
+        self._conns.pop(key, None)
+
+    async def _get_conn(self, endpoint: iroh.Endpoint, key: str, addr):
+        now = time.monotonic()
+        entry = self._conns.get(key)
+        if entry is not None:
+            conn, last_used = entry
+            if (now - last_used) <= self._idle_ttl and self._is_alive(conn):
+                self._conns[key] = (conn, now)
+                return conn
+            self._drop(key, conn)
+
+        async with self._lock_for(key):
+            now = time.monotonic()
+            entry = self._conns.get(key)
+            if entry is not None:
+                conn, last_used = entry
+                if (now - last_used) <= self._idle_ttl and self._is_alive(conn):
+                    self._conns[key] = (conn, now)
+                    return conn
+                self._drop(key, conn)
+            conn = await endpoint.connect(addr, ALPN)
+            self._conns[key] = (conn, time.monotonic())
+            return conn
+
+    async def query(self, endpoint: iroh.Endpoint, ticket_str: str, payload: dict) -> dict:
+        ticket = iroh.EndpointTicket.from_string(ticket_str.strip())
+        addr = ticket.endpoint_addr()
+        key = _addr_peer_id(addr) or ticket_str.strip()
+        body = json.dumps(payload).encode("utf-8")
+
+        last_err: Exception | None = None
+        for attempt in range(2):
+            conn = await self._get_conn(endpoint, key, addr)
+            try:
+                stream = await conn.open_bi()
+                send = stream.send()
+                recv = stream.recv()
+                await send.write_all(body)
+                await send.finish()
+                raw = await asyncio.wait_for(recv.read_to_end(MAX_RESPONSE_BYTES), timeout=30.0)
+                self._conns[key] = (conn, time.monotonic())
+                return json.loads(raw.decode("utf-8"))
+            except json.JSONDecodeError:
+                raise
+            except Exception as e:
+                last_err = e
+                self._drop(key, conn)
+                if attempt == 1:
+                    raise
+        raise last_err
+
+
+_PEER_POOL = PeerConnectionPool(idle_ttl=120.0)
+
+
+async def query_peer(endpoint: iroh.Endpoint, ticket_str: str, payload: dict) -> dict:
+    return await _PEER_POOL.query(endpoint, ticket_str, payload)
 
 async def accept_loop(endpoint: iroh.Endpoint, endpoint_id: str):
     while not endpoint.is_closed():
@@ -296,21 +566,6 @@ async def accept_loop(endpoint: iroh.Endpoint, endpoint_id: str):
         if incoming is None:
             break
         asyncio.create_task(handle_peer_connection(incoming, endpoint_id))
-
-
-async def query_peer(endpoint: iroh.Endpoint, ticket_str: str, payload: dict) -> dict:
-    ticket = iroh.EndpointTicket.from_string(ticket_str.strip())
-    conn = await endpoint.connect(ticket.endpoint_addr(), ALPN)
-    stream = await conn.open_bi()
-    send = stream.send()
-    recv = stream.recv()
-
-    await send.write_all(json.dumps(payload).encode("utf-8"))
-    await send.finish()
-
-    raw = await recv.read_to_end(MAX_RESPONSE_BYTES)
-    return json.loads(raw.decode("utf-8"))
-
 
 async def try_deliver_one(endpoint: iroh.Endpoint, row: dict) -> bool:
     try:
@@ -602,9 +857,142 @@ async def handle_unix_client(
         elif cmd == "mail_read":
             agora_mail.mark_inbox_read(req["msg_id"])
             resp = {"ok": True}
+        elif cmd == "chat_state":
+            resp = CHAT_MGR.get_state_snapshot()
+        elif cmd == "chat_create":
+            prof = load_node_profile()
+            resp = CHAT_MGR.create_room(
+                str(req.get("room_id", "")),
+                str(req.get("title", "")),
+                str(req.get("topic", "")),
+                bool(req.get("public", True)),
+                my_id,
+                prof["username"],
+                _current_ticket(endpoint),
+            )
+        elif cmd == "chat_close":
+            resp = CHAT_MGR.close_room(str(req.get("room_id", "")))
+        elif cmd == "chat_kick":
+            resp = CHAT_MGR.kick_member(
+                str(req.get("room_id", "")),
+                str(req.get("endpoint_id", "")),
+            )
+        elif cmd == "chat_discover":
+            resolved = _resolve_chat_target(str(req.get("target", "")))
+            if not resolved or not resolved.get("ticket"):
+                resp = {"ok": False, "error": "Unknown host or invalid EndpointTicket"}
+            elif resolved.get("endpoint_id") == my_id:
+                prof = load_node_profile()
+                resp = CHAT_MGR.remote_list_rooms(my_id, prof["username"])
+            elif resolved.get("endpoint_id") and agora_index.get_block_scope(resolved["endpoint_id"]) in ("all", "comms"):
+                resp = {"ok": False, "error": "Host is blocked locally"}
+            else:
+                resp = await query_peer(endpoint, resolved["ticket"], {"cmd": "chat_list"})
+        elif cmd == "chat_join":
+            room_id = agora_chat.normalize_room_id(str(req.get("room_id", "")))
+            resolved = _resolve_chat_target(str(req.get("target", "")))
+            if not room_id:
+                resp = {"ok": False, "error": "Invalid room ID"}
+            elif not resolved or not resolved.get("ticket"):
+                resp = {"ok": False, "error": "Unknown host or invalid EndpointTicket"}
+            elif resolved.get("endpoint_id") == my_id:
+                local_matches = [
+                    r for r in CHAT_MGR.get_state_snapshot()["hosted"]
+                    if r["room_id"] == room_id
+                ]
+                if local_matches:
+                    r0 = local_matches[0]
+                    resp = {"ok": True, "room_key": r0["room_key"], "last_seq": r0["last_seq"]}
+                else:
+                    resp = {"ok": False, "error": f"Local room '#{room_id}' does not exist."}
+            elif resolved.get("endpoint_id") and agora_index.get_block_scope(resolved["endpoint_id"]) in ("all", "comms"):
+                resp = {"ok": False, "error": "Host is blocked locally"}
+            else:
+                prof = load_node_profile()
+                peer_resp = await query_peer(
+                    endpoint,
+                    resolved["ticket"],
+                    {
+                        "cmd": "chat_join",
+                        "room_id": room_id,
+                        "sender_handle": prof["username"],
+                        "sender_ticket": _current_ticket(endpoint),
+                    },
+                )
+                if not peer_resp.get("ok"):
+                    resp = peer_resp
+                else:
+                    host_eid = str(peer_resp.get("host_id") or resolved.get("endpoint_id") or "")
+                    host_label = resolved.get("alias") or peer_resp.get("host_handle") or host_eid[:8]
+                    resp = CHAT_MGR.register_joined_remote(host_eid, resolved["ticket"], host_label, peer_resp)
+        elif cmd == "chat_leave":
+            room_key = str(req.get("room_key", "")).strip()
+            info = CHAT_MGR.remove_joined_remote(room_key)
+            if info:
+                prof = load_node_profile()
+                try:
+                    await asyncio.wait_for(
+                        query_peer(
+                            endpoint,
+                            info["host_ticket"],
+                            {
+                                "cmd": "chat_leave",
+                                "room_id": info["room_id"],
+                                "sender_handle": prof["username"],
+                            },
+                        ),
+                        timeout=4.0,
+                    )
+                except Exception:
+                    pass
+            resp = {"ok": True}
+        elif cmd == "chat_send":
+            room_key = str(req.get("room_key", "")).strip()
+            text = str(req.get("text", ""))
+            cid = str(req.get("client_msg_id", "")).strip()
+            prof = load_node_profile()
+            if room_key.startswith("local:"):
+                rid = room_key.split(":", 1)[1]
+                resp = CHAT_MGR.local_post(
+                    rid, my_id, prof["username"], _current_ticket(endpoint), text, cid
+                )
+            else:
+                joined = CHAT_MGR.get_joined_remote(room_key)
+                if not joined:
+                    resp = {"ok": False, "error": "Not joined to that room"}
+                elif joined["closed"]:
+                    resp = {"ok": False, "error": "Room is closed"}
+                elif agora_index.get_block_scope(joined["host_id"]) in ("all", "comms"):
+                    resp = {"ok": False, "error": "Host is blocked locally"}
+                else:
+                    peer_resp = await query_peer(
+                        endpoint,
+                        joined["host_ticket"],
+                        {
+                            "cmd": "chat_post",
+                            "room_id": joined["room_id"],
+                            "sender_handle": prof["username"],
+                            "sender_ticket": _current_ticket(endpoint),
+                            "text": text,
+                            "client_msg_id": cid,
+                        },
+                    )
+                    if peer_resp.get("ok") and isinstance(peer_resp.get("message"), dict):
+                        CHAT_MGR.append_remote_message(room_key, peer_resp["message"])
+                    resp = peer_resp
+        elif cmd == "mail_delete":
+            box = str(req.get("box", "inbox")).lower()
+            msg_id = str(req.get("msg_id", "")).strip()
+            if not msg_id:
+                resp = {"ok": False, "error": "msg_id is required"}
+            elif box == "inbox":
+                resp = {"ok": True, "box": "inbox", "deleted": agora_mail.delete_inbox(msg_id)}
+            elif box == "outbox":
+                resp = {"ok": True, "box": "outbox", "deleted": agora_mail.delete_outbox(msg_id)}
+            else:
+                resp = {"ok": False, "error": f"Unknown mailbox store: {box}"}
         else:
             resp = {"ok": False, "error": f"Unknown command: {cmd}"}
-
         writer.write((json.dumps(resp) + "\n").encode("utf-8"))
         await writer.drain()
     except Exception as e:
@@ -615,6 +1003,46 @@ async def handle_unix_client(
     finally:
         writer.close()
         await writer.wait_closed()
+
+
+
+async def chat_sync_loop(endpoint: iroh.Endpoint):
+    while not endpoint.is_closed():
+        await asyncio.sleep(0.5)
+        due = CHAT_MGR.due_remote_polls()
+        if not due:
+            continue
+        prof = load_node_profile()
+        my_ticket = _current_ticket(endpoint)
+
+        async def _poll_one(item: dict):
+            rk = item["room_key"]
+            joined = CHAT_MGR.get_joined_remote(rk)
+            if not joined:
+                return
+            if agora_index.get_block_scope(joined["host_id"]) in ("all", "comms"):
+                CHAT_MGR.apply_remote_poll(rk, {"ok": False, "error": "Host blocked locally"})
+                return
+            try:
+                r = await asyncio.wait_for(
+                    query_peer(
+                        endpoint,
+                        item["host_ticket"],
+                        {
+                            "cmd": "chat_poll",
+                            "room_id": item["room_id"],
+                            "sender_handle": prof["username"],
+                            "sender_ticket": my_ticket,
+                            "since_seq": item["since_seq"],
+                        },
+                    ),
+                    timeout=8.0,
+                )
+                CHAT_MGR.apply_remote_poll(rk, r, interval_sec=1.5)
+            except Exception as e:
+                CHAT_MGR.apply_remote_poll(rk, {"ok": False, "error": str(e) or repr(e)})
+
+        await asyncio.gather(*(_poll_one(it) for it in due), return_exceptions=True)
 
 
 async def main():
@@ -657,8 +1085,9 @@ async def main():
 
     p2p_task = asyncio.create_task(accept_loop(endpoint, my_id))
     mail_task = asyncio.create_task(outbox_delivery_loop(endpoint))
+    chat_task = asyncio.create_task(chat_sync_loop(endpoint))
     async with server:
-        await asyncio.gather(server.serve_forever(), p2p_task, mail_task)
+        await asyncio.gather(server.serve_forever(), p2p_task, mail_task, chat_task)
 
 
 if __name__ == "__main__":
