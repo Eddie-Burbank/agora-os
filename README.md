@@ -2,7 +2,9 @@
 
 **Your computer. Your data. Your server. Your internet.**
 
-Agora OS is a Debian-based Linux operating system designed around a simple premise: the internet should live on people's desks, not inside corporate data centers. Built on a lean Debian 13 (Trixie) base with the Cinnamon desktop, Agora OS pairs strict host-level network isolation with a native, tracker-free peer-to-peer ecosystem.
+Agora OS is a Debian-based Linux operating system designed around a simple premise: the internet should live on people's desks, not inside corporate data centers. Built on a lean Debian 13 (Trixie) base with the Cinnamon desktop, Agora OS pairs **strict multi-layer host-level network isolation** with a native, tracker-free, cryptographically authenticated peer-to-peer ecosystem.
+
+> **Current Status:** Two-node dual-VM cluster (`agora` & `agora-node-b`) fully online, hardened, and verified—complete with root-namespace loopback lockdown, automatic multi-NIC sweeping, pooled `iroh` 1.2.0 QUIC transport, byte-range video/audio/PDF streaming, Ed25519 dead-drop mail, node templates, and live RAM-only P2P chat rooms.
 
 ---
 
@@ -13,9 +15,9 @@ The modern web has been reduced to a handful of corporate landlords, surveillanc
 ## Agora OS is built on four principles:
 
 1. **Freedom by Default** — Zero cookies, zero telemetry, zero trackers. You own your machine, your identity, and everything you choose to publish.
-2. **Servers on Desks, Not in Data Centers** — Every Agora installation is both a client and a publisher. Drop an HTML page, a photo gallery, an album, or a storefront into your `~/Agora` folder, and it is live on the network—no hosting bills, no middlemen.
+2. **Servers on Desks, Not in Data Centers** — Every Agora installation is both a client and a publisher. Drop an HTML page, a PDF, a photo gallery, an album, or a storefront into your `~/Agora` folder, and it is live on the network—no hosting bills, no middlemen.
 3. **Built on Trust and Community** — Anonymity isn't the only way to build a free web. Agora is designed for real people, independent creators, and local businesses to connect directly over encrypted peer-to-peer streams without surveillance or algorithmic gatekeeping.
-4. **Compartmentalized by Design** — Freedom shouldn't come at the cost of security. Your personal desktop stays completely off the grid; all external network activity happens inside a strict, unprivileged isolation cage.
+4. **Compartmentalized by Design** — Freedom shouldn't come at the cost of security. Your personal desktop stays completely off the grid; all external network activity happens inside a strict, unprivileged isolation cage that fails closed on every layer.
 
 ---
 
@@ -25,131 +27,140 @@ Agora OS is built modularly on top of a minimal Debian 13 + Cinnamon base and de
 
 ```text
 agora-os/
-├── sandbox/    # Network namespace isolation (agora-ns), nftables firewall, ~/Agora bind mount & hardened Firefox bridge
-├── daemon/     # Python + iroh QUIC P2P node, byte-range file server, profile/presence/blocklist gating, & Unix socket bridge
-├── indexer/    # Directory manifest watcher, SQLite FTS5 federated/scoped search, petname contacts, & node blocklist
-├── mail/       # Ed25519-signed async P2P dead-drop mail store (v2 envelopes, mailboxes, SQLite inbox/outbox)
-├── viewer/     # Modular 3-pane Agora Portal (agora_portal.py + portal/ package: browser, mail, contacts, media bridge, profile)
-└── scripts/    # Base OS provisioning & Debian live-build ISO automation
+├── sandbox/    # Multi-layer network isolation: root loopback cage, agora-ns, multi-NIC/wiphy sweeper, nftables, udev & sysctl
+├── daemon/     # Python 3.13 + iroh 1.2.0 QUIC daemon, PeerConnectionPool, systemd hardening, byte-range server & Unix bridge
+├── indexer/    # Directory manifest watcher, SQLite FTS5 federated/scoped/live search, petname contacts & node blocklist
+├── mail/       # Ed25519-signed async P2P dead-drop mail store (v2 envelopes, mailbox presets, delete, 60s retry loop)
+├── chat/       # RAM-only host-authoritative Live P2P Chat manager (ring buffers, anti-spoofing, rate limits, kick/DND gating)
+├── viewer/     # Modular 3-pane Agora Portal (agora_portal.py + portal/: browser, PDF/media bridge, mail, chat, contacts, onboarding)
+└── scripts/    # Base OS provisioning & Debian 13 live-build ISO automation (upcoming v0.01 beta)
 ```
 
 ---
 
-# Core Components
+# Technical Deep Dive: The Hardened Network Stack
 
-### 1. The Isolation Cage (`sandbox/`)
-Moves the host's physical network interface into an isolated Linux network namespace (`agora-ns`) behind a default-drop `nftables` firewall (`agora-ns.nft`). The Cinnamon desktop has no direct route to the internet and communicates with the P2P network strictly over a local Unix domain socket (`/run/agora/daemon.sock`). Your `~/Agora` directory is bind-mounted read-only to `/var/lib/agora/public` with default POSIX ACLs (`setfacl`) so newly dropped files are automatically readable by the unprivileged `agora-net` daemon user without exposing the rest of your home directory.
+Agora OS does not rely on application-level "offline modes" or polite firewall hints. Isolation is enforced by the Linux kernel across **five independent layers** that fail closed even if a second Ethernet port, Wi-Fi card, or USB tether is hotplugged after boot.
 
-### 2. The Hardened Clearnet Bridge (`agora-connect` + Firefox)
-When you intentionally need to reach the legacy clearnet (e.g., `agora-connect apt update` or browsing a traditional website), `agora-connect` punches a single, temporary hole through `agora-ns` scoped strictly to that process.
+## Layer 1 — Root Namespace Loopback-Only Cage (`agora_root_cage`)
+The desktop runs in the root network namespace, where `agora-root-lockdown.service` loads `/etc/nftables.d/agora-root-cage.nft` at `sysinit.target` (before `network-pre.target` and `agora-cage.service`).
 
-- **Single Active Connection:** The network bridge exists only for the lifetime of the launched application and is terminated immediately when the window closes.
-- **Optional Disposable Sessions:** Launch with a clean, ephemeral profile that leaves zero browsing history, cache, or state behind on exit.
-- **Sandboxed & Hardened by Default:** Firefox runs inside a `firejail` sandbox with a locked-down configuration enforced via `mozilla.cfg` and `policies.json` (telemetry stripped, WebRTC/fingerprinting hardened, strict tracking protection) and uBlock Origin pre-installed out of the box.
+- **Priority `-10` Default-Drop Table:** `inet agora_root_cage` hooks `input`, `output`, and `forward` at `priority filter - 10` with `policy drop`. Because netfilter evaluates every base chain at a given hook, any non-loopback IPv4/IPv6 packet in the root namespace is dropped even if another firewall table allows it.
+- **Explicit Loopback Preservation:** Only `iifname "lo"` and `oifname "lo"` are accepted—keeping Unix domain sockets (`/run/agora/daemon.sock`) and the Portal's ephemeral `127.0.0.1` HTTP 206 `MediaBridge` working seamlessly.
+- **Flush Protection:** `/etc/nftables.conf` includes `/etc/nftables.d/agora-root-cage.nft` at the bottom so restarting `nftables.service` can never accidentally wipe the cage.
+- **Kernel Sysctl Hardening (`/etc/sysctl.d/99-agora-root-hardening.conf`):** Disables IPv4/IPv6 forwarding, Router Advertisements (`accept_ra = 0`), and IPv6 stateless autoconfiguration (`autoconf = 0`) in the root namespace.
 
-### 3. The P2P Daemon (`daemon/`)
-Runs as the unprivileged `agora-net` user inside `agora-ns`, managed by `agora-daemon.service` with systemd hardening (`ProtectSystem=strict` and explicit `ReadWritePaths`).
+## Layer 2 — Pre-DHCP Cage Ordering & Race Elimination (`agora-cage.service`)
+Earlier iterations waited for `network-online.target`, allowing host DHCP clients to briefly bring hardware up in root before moving it. The hardened stack closes that boot race completely:
 
-- **Encrypted QUIC Transport:** Powered by `iroh` (`agora/1` ALPN) with a persistent Ed25519 `SecretKey` and shareable `EndpointTicket`.
-- **Byte-Range Streaming Protocol:** Exposes `stat`, `get_range`, `peer_stat`, and `peer_get_range` (1 MB chunk cap) with strict `Path.is_relative_to()` sandboxing so both local and remote peers can seek to any byte offset in large audio/video files without loading whole files into RAM.
-- **Live Profiles, Presence & Blocklist Gating:** Stores and serves node profile cards (`username`, `bio`, capped `256x256` raster avatar), enforces independent **Node Sharing** (`node_online`) and **Chat / Comms** (`chat_online` / DND) toggles on remote QUIC requests, and drops traffic from blocked nodes (`all` or `comms`).
+1. `agora-cage.service` runs with `DefaultDependencies=no`, `After=local-fs.target systemd-udevd.service agora-root-lockdown.service`, and `Before=network-pre.target network.target agora-sweep-nics.service agora-daemon.service`.
+2. Root `ifupdown` entries for physical NICs are commented out in `/etc/network/interfaces`, and `NetworkManager` (if present) is locked down with `/etc/NetworkManager/conf.d/99-agora-unmanaged.conf` (`unmanaged-devices=*`) so no raw `AF_PACKET` DHCP socket can touch a root interface.
+3. `/usr/local/sbin/agora-setup-cage.sh` creates `agora-ns`, brings up `lo`, and **loads `agora-ns.nft` *before* moving the primary NIC inside and starting `dhcpcd -4`**.
+4. `~/Agora` is bind-mounted read-only to `/var/lib/agora/public` (`ro,bind,nosuid,nodev,noexec`) so the unprivileged daemon can serve shared files without write access or visibility into the rest of `/home`.
 
-### 4. Federated Discovery, Contacts & Blocklist (`indexer/`)
-Lightweight manifest indexing backed by zero-dependency SQLite FTS5 (`index.db`):
+## Layer 3 — Namespace Firewall (`agora_filter` / `agora-ns.nft`)
+Inside `agora-ns`, `/usr/local/sbin/agora-ns.nft` enforces strict ingress control while allowing QUIC relay/NAT traversal:
 
-- **Federated, Scoped & Live Search:** Indexes `~/Agora` on startup (skipping `.agora-meta.json` and `.agora-site.json`), crawls remote peers on demand, supports filtering by all nodes, local-only, or a single peer, and exposes a rate-capped `peer_search` QUIC RPC for querying remote stores live without scraping their entire database.
-- **Petname Contacts & Blocklist:** Maps human-readable local aliases (`billy`, `orders@billy`, `handle@shortid`) to cryptographic `endpoint_id`s and tickets, and enforces per-node `all` (full block + index purge) or `comms` (mail/chat only) blocks.
+- **Default Drop Input & Forward:** Only `lo`, `ct state established,related`, DHCPv4 renewals (`udp sport 67 udp dport 68`), and rate-limited Path MTU Discovery ICMP/ICMPv6 control messages (`destination-unreachable`, `packet-too-big`, `time-exceeded`, `parameter-problem` at `10/second`) are permitted inbound.
+- **Invalid State Drop & Counters:** Drops `ct state invalid` on both `input` and `output`, with live drop counters (`agora-ns-drop-in`, `agora-ns-drop-fwd`) for real-time auditing via `sudo ip netns exec agora-ns nft list table inet agora_filter`.
 
-### 5. Async P2P Mail (`mail/`)
-Sovereign, server-less messaging built on Ed25519-signed dead-drops stored in `/var/lib/agora/mail/mail.db`:
+## Layer 4 — Multi-NIC, Wi-Fi `wiphy` & Hotplug Sweeping (`agora-sweep-nics.sh`)
+To prevent secondary adapters (second Ethernet NIC, onboard Wi-Fi, USB tethers) from leaking out of the root namespace:
 
-- **Cryptographic Verification & Anti-Spoofing:** Every `v2` outgoing envelope is canonically serialized and signed with the node's 32-byte Ed25519 `secret.key`, binding the sender's public key directly to their `endpoint_id` and carrying `sender_ticket`, `sender_handle`, and `mailbox` (`main`, `orders`, `support`, etc.).
-- **Friendly Addressing & Store-and-Forward:** Supports `handle@shortid`, saved petnames, and `mailbox@alias` routing. Outgoing mail is attempted immediately over QUIC; if the recipient is offline or in DND, it stays queued in the local outbox and retries every 60 seconds until delivered.
+- **Boot Sweep:** `agora-sweep-nics.service` scans `/sys/class/net/*` (skipping `lo` and `/sys/devices/virtual/*`), forces every extra physical NIC `DOWN`, and moves it into `agora-ns` where it stays **`DOWN`**.
+- **Wi-Fi `wiphy` Isolation:** Detects `phy80211` radios and moves the entire physical radio using `iw phy <phy> set netns name agora-ns` so no sibling virtual interfaces remain in root. If `agora-ns` is missing or `iw` is not installed yet, it fails closed by keeping the interface `DOWN` in root.
+- **Hotplug `udev` Rule (`/etc/udev/rules.d/99-agora-net-cage.rules`):** Automatically triggers `systemctl --no-block start agora-sweep-nics.service` whenever a non-virtual network device is added after boot.
 
-### 6. The Agora Portal (`viewer/`)
-A modular, dark-mode 3-pane PyQt6 + QtWebEngine desktop hub (`agora_portal.py` + `portal/` package) running completely offline on the host:
+## Layer 5 — Daemon systemd Hardening (`agora-daemon.service` + Drop-Ins)
+`agora-daemon.service` runs as the unprivileged `agora-net:agora` user directly inside `/run/netns/agora-ns` with strict containment (`/etc/systemd/system/agora-daemon.service.d/hardening.conf`):
 
-- **Node Connect Bar & `agora://` Protocol:** Top omnibox with Back/Forward/Home history resolving `agora://visit/`, `agora://local/`, `agora://crawl/`, `agora://mail/`, `agora://contact/`, saved petnames, and raw tickets.
-- **Hierarchical Tree & `My Sites` Collapsing:** Displays `~/Agora` as a collapsible directory tree where folders containing `index.html` or `.agora-site.json` collapse cleanly into `[SITE]` entries (with a toggle to inspect internal files).
-- **Loopback HTTP 206 Bridge, External Player & View-Only Controls:** Spins up an ephemeral `127.0.0.1`-only HTTP 206 bridge for native HTML5 `<audio>`, `<video>`, and `<img>` viewing, one-click **Celluloid / mpv** streaming, chunked downloads to `~/Downloads`, and `.agora-meta.json` `"downloadable": false` view-only controls.
-- **Integrated P2P Mail & Contacts Tabs:** Sortable multi-column Inbox/Outbox with mailbox filtering, anti-spoofing sender tags (`Alias <alias@shortid>` vs. `~handle [shortid]`), autocomplete Compose, one-click Reply, and a dedicated **Contacts & Blocks** manager.
+- **Capabilities & Syscalls:** `CapabilityBoundingSet=` (empty), `AmbientCapabilities=` (empty), `NoNewPrivileges=true`, `SystemCallArchitectures=native`, `RestrictSUIDSGID=true`, `RestrictRealtime=true`, `LockPersonality=true`.
+- **Address Families & Namespaces:** `RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK` (keeping `AF_NETLINK` for `iroh`'s route watcher), `RestrictNamespaces=true`.
+- **Filesystem & Exposure:** `ProtectSystem=strict`, `ProtectHome=read-only`, `PrivateTmp=true`, `ProtectKernelTunables=true`, `ProtectKernelModules=true`, `ProtectKernelLogs=true`, `ProtectControlGroups=true`, `ProtectClock=true`, `UMask=0027`, and explicit `ReadWritePaths=/run/agora /var/lib/agora/node /var/lib/agora/mail`.
+- **Result:** `systemd-analyze security agora-daemon.service` reports an overall exposure level of **`3.3 OK`** (with `secret.key` locked at `0600` and `/var/lib/agora/*` databases at `0640`/`0750`).
 
 ---
 
-## Development Progress Screenshots:
+# Core Subsystems
 
-<img width="100%" alt="1" src="https://github.com/user-attachments/assets/31df1f5c-3eea-45b3-a90b-064b564d9b2a" />
+### 1. The P2P Daemon (`daemon/agora_daemon.py`)
+- **Transport:** `iroh` **1.2.0** (`agora/1` ALPN) over QUIC with persistent Ed25519 `SecretKey` and shareable `EndpointTicket`.
+- **Pooled Multiplexed QUIC (`PeerConnectionPool`):** Reuses authenticated QUIC connections per peer with per-peer dial locking, a `120s` idle TTL, and a single automatic retry on stale drops. Server-side `handle_peer_connection()` accepts multiple concurrent `accept_bi()` streams (semaphore-capped at 32) on one session—eliminating overlapping-handshake contention during PDF/media streaming and chat polling.
+- **Handshake Telemetry:** Deduplicates transient external QUIC handshake warnings (such as `n0` `:7842` relay discovery probes) into clean single-line logs with resolved `from=` / `local=` addresses instead of noisy stack traces.
+- **Byte-Range Streaming & Security:** Exposes `stat`, `get_range`, `peer_stat`, and `peer_get_range` (1 MB chunk cap) with strict `Path.is_relative_to()` sandboxing. Enforces independent **Node Sharing** (`node_online`) and **Chat / Comms** (`chat_online` / DND) toggles plus per-node `all` and `comms` blocklists.
 
-<img width="100%" alt="2" src="https://github.com/user-attachments/assets/a9b17a02-56f2-40f1-8fd9-121033725a8f" />
+### 2. Federated Discovery, Contacts & Blocklist (`indexer/agora_index.py`)
+- **SQLite FTS5 Search:** Indexes `~/Agora` on startup (skipping `.agora-meta.json` and `.agora-site.json`), crawls remote peers on demand, supports filtering by all nodes, local-only, or single peer, and provides rate-capped live QUIC `peer_search`.
+- **Petname Contacts & Blocklist:** Maps local aliases (`TestNode`, `orders@TestNode`, `handle@shortid`) to cryptographic `endpoint_id`s and tickets. Enforces `all` (full block + index purge) or `comms` (mail + chat only).
 
-<img width="100%" alt="3" src="https://github.com/user-attachments/assets/f403f5a5-0bf8-4c63-966e-9e273448e250" />
+### 3. Async P2P Mail (`mail/agora_mail.py`)
+- **Ed25519 `v2` Dead-Drops:** Canonically signed envelopes binding sender public key to `endpoint_id`, carrying `sender_ticket`, `sender_handle`, and `mailbox` (`main`, `orders`, `support`, `bookings`, `inquiries`, `general`, or custom names).
+- **Store-and-Forward & Deletion:** Offline/DND messages stay queued in SQLite and auto-retry every 60 seconds. `mail_delete` removes Inbox messages or Outbox entries (deleting a `QUEUED` row cleanly cancels future retries).
 
-<img width="100%" alt="4" src="https://github.com/user-attachments/assets/adc2de81-98c8-4717-a39e-95b60b308adc" />
+### 4. RAM-Only Live P2P Chat (`chat/agora_chat.py`)
+- **Ephemeral by Design:** Zero disk persistence—every room uses a `deque(maxlen=200)` ring buffer that vanishes instantly on room close or daemon restart.
+- **Host-Authoritative & Anti-Spoofing:** Any node can host public or invite-only private rooms (`#general`, `#lounge`, etc.). `sender_id` is stamped directly from the authenticated `iroh` QUIC handshake (`remote_id`), and any supplied `sender_ticket` is verified to match that ID.
+- **Moderation & Resilience:** Enforces `chat_online` (DND), `all`/`comms` blocklists, per-sender sliding-window rate limits (`10` msgs / `5s`), stale member pruning (`90s` TTL), host **Kick**, monotonic background polling (`1.5s` active, `5s` backoff), and automatic sequence-reset recovery if a host restarts.
 
-<img width="100%" alt="5" src="https://github.com/user-attachments/assets/8d874fee-8c29-4851-a792-dabb7859ed2f" />
+### 5. Modular Agora Portal (`viewer/agora_portal.py` & `viewer/portal/`)
+A dark-mode 3-pane PyQt6 + QtWebEngine desktop hub running completely offline on the host:
 
-<img width="100%" alt="12" src="https://github.com/user-attachments/assets/5ae5a1dd-07f0-4ee5-a8f3-0bac8779aa78" />
+| Module | Responsibilities |
+| :--- | :--- |
+| `config.py` | Dark/green brutalist QSS theme, `#dangerButton` styles, `MAILBOX_PRESETS`, `PDF_EXTS`, `MENU` & template card styling. |
+| `ipc.py` | Non-blocking Unix socket bridge (`/run/agora/daemon.sock`) with async workers for chunked downloads & metadata checks. |
+| `media_bridge.py` | Ephemeral `127.0.0.1` HTTP 206 bridge supporting HTML5 audio/video/image streaming, **inline PDF rendering** (including `Range: bytes=-N` suffix reads), and Celluloid/mpv launch. |
+| `browser_tab.py` | Omnibox (`agora://visit`, `local`, `crawl`, `mail`, `chat`, `contact`), petname display, clickable directory fallback when root `index.html` is missing, peer profile banner with **Browse Files**, scoped/live QUIC search, and `.agora-meta.json` view-only enforcement (`#toolbar=0&navpanes=0` on PDFs). |
+| `mail_tab.py` | Sortable Inbox/Outbox, editable `Box:` mailbox dropdown, **Delete** buttons with confirmation, 60s auto-refresh preserving selection, and `#3b82f6` blue unread tab badge. |
+| `chat_tab.py` | Hosted/Joined room sidebars, **Host Room** & **Join / Discover** dialogs (auto-unpacking `agora://chat/` invite links), HTML-escaped transcript, member actions (**Mail / Save Contact / Block / Kick**), and blue unread tab badge. |
+| `contacts_tab.py` | Petname Contacts editor, discovered peers list, and `ALL` vs. `COMMS` blocklist controls. |
+| `onboarding.py` | **WelcomeDialog** (First Steps + Quick Guide + startup toggle) and **Node Templates** (`Universal Client`, `Dedicated Share Host`, `Web Store` with `[SITE] my-store` + `orders@`/`support@` links, and `Private Client`). |
+| `main_window.py` | `Node` menu bar, left-pane **`Local` | `Peer`** collapsible folder trees with `[SITE]` collapsing, identity/template/presence panel, and cross-tab signal wiring. |
 
-<img width="100%" alt="6" src="https://github.com/user-attachments/assets/0ae35c38-01b4-45fc-a21f-b4f7da145b75" />
-
-<img width="100%" alt="7" src="https://github.com/user-attachments/assets/1b8a4526-7385-4b01-ae2b-45d75e14f53c" />
-
-<img width="100%" alt="11" src="https://github.com/user-attachments/assets/d173d6ee-7463-4876-90da-9ae797eca008" />
-
-## Live P2P Test:
-
-<img width="100%" alt="8" src="https://github.com/user-attachments/assets/df6c91d2-5755-438e-8d37-0eb915e1b297" />
-
-<img width="100%" alt="9" src="https://github.com/user-attachments/assets/2952ac3b-bb3d-4671-bba5-8d700fe961a3" />
-
-<img wwidth="100%" alt="10" src="https://github.com/user-attachments/assets/8552b7e9-014a-429a-b694-722f2e22492a" />
+### 6. The Hardened Clearnet Bridge (`agora-connect` + Firefox)
+When you intentionally need to reach the legacy clearnet, `agora-connect` punches a single, temporary, process-scoped hole through `agora-ns`. Firefox runs inside a `firejail` sandbox with `mozilla.cfg`, `policies.json` (telemetry stripped, WebRTC/fingerprinting hardened), optional disposable profiles, and uBlock Origin pre-installed.
 
 ---
 
 # Agora OS — Development Roadmap
 
-A living blueprint for building Agora OS: an offline-first, tracker-free Debian 13 (Trixie) desktop with native encrypted P2P publishing.
-
 ## Phase 1: Core Foundation (Complete)
 - [x] **Day 0 — Base Image:** Minimal Debian 13 (Trixie) + Cinnamon desktop environment with VirtualBox dev workflow.
-- [x] **Module 1 — Isolation Boundary (`sandbox/`):** Persistent `agora-ns` namespace, default-drop `nftables` firewall, read-only `~/Agora` bind mount with default POSIX ACLs, `agora-cage.service`, and `agora-connect` CLI wrapper.
-- [x] **Module 2 — P2P Daemon & Bridge (`daemon/`):** Persistent Ed25519 `SecretKey` + `EndpointTicket` over `iroh` QUIC (`agora/1`), `/run/agora/daemon.sock` Unix bridge, `agora_ctl.py`, and verified two-node QUIC transfer.
+- [x] **Module 1 — Isolation Boundary (`sandbox/`):** Persistent `agora-ns` namespace, `agora-ns.nft`, read-only `~/Agora` bind mount, `agora-cage.service`, and `agora-connect` CLI wrapper.
+- [x] **Module 2 — P2P Daemon & Bridge (`daemon/`):** Persistent Ed25519 `SecretKey` + `EndpointTicket` over `iroh` QUIC (`agora/1`), `/run/agora/daemon.sock`, `agora_ctl.py`, and verified two-node QUIC transfer.
 - [x] **Module 3 — Federated Indexer (`indexer/`):** Manifest builder and zero-dependency SQLite FTS5 full-text search (`reindex`, `crawl`, `search`).
 - [x] **Module 4 — Agora Portal v0.1 (`viewer/`):** Unified 3-pane PyQt6 + QtWebEngine desktop interface.
 
-## Phase 2: Protocol Upgrades, Media, Mail & Portal (In Progress)
-Upgrading `agora/1` and the Portal into a complete, everyday-usable P2P browser, media hub, and communications suite.
-
-- [x] **Byte-Range Media Streaming (`agora/1` + Loopback HTTP 206 Bridge):** `stat`, `get_range`, `peer_stat`, and `peer_get_range` (1 MB cap) feeding native HTML5 `<audio>`, `<video>`, and `<img>` viewers with instant scrubbing.
-- [x] **P2P Mail — Async Dead-Drops (`mail/` & Portal Tab):** SQLite inbox/outbox, Ed25519 `v2` envelopes (`sender_ticket`, `sender_handle`, `mailbox`), friendly `handle@shortid` / `mailbox@alias` addressing, 60s retry loop, sortable Inbox/Outbox, mailbox filtering, and one-click Reply.
-- [x] **Hardened Clearnet Bridge (`agora-connect` Firefox):** Sandboxed (`firejail`) single-connection Firefox launcher with optional disposable mode, `mozilla.cfg`, `policies.json`, and uBlock Origin.
-- [x] **Daemon systemd Integration & Hardening:** `/opt/agora/` deployment under `agora-daemon.service` with `ProtectSystem=strict`, scoped `ReadWritePaths`, and `Path.is_relative_to()` path containment.
-- [x] **Hierarchical Folder Tree & `My Sites` Collapsing (`viewer/`):** Collapsible directory tree for `~/Agora` with automatic `[SITE]` collapsing for folders containing `index.html` or `.agora-site.json`.
-- [x] **Downloads, External Player & View-Only Controls:** Chunked downloads to `~/Downloads`, Celluloid/mpv streaming button, and `.agora-meta.json` (`"downloadable": false`) view-only UX controls with anchored bottom notice bar.
-- [x] **Custom `agora://` URL Scheme & Node Connect Bar:** Omnibox with Back/Forward/Home history, petname resolution, `Crawl All Links on Page`, and `agora://visit`, `local`, `crawl`, `mail`, and `contact` handlers.
-- [x] **Modular Portal Architecture (`viewer/portal/`):** Split `agora_portal.py` into focused, signal-wired modules (`config`, `ipc`, `media_bridge`, `profile`, `browser_tab`, `mail_tab`, `contacts_tab`, `main_window`).
-- [x] **Profiles, Avatars, Independent Presence, Petnames, Blocklist & Scoped/Live Search:** Daemon-backed `profile.json` + capped `256x256` raster avatars, independent Node Sharing vs. Chat/Comms presence gating, Contacts (petnames) & Blocklist (`all` vs. `comms`) tab, peer profile banner, and scoped + live QUIC `peer_search`.
-- [ ] **Node Templates & First-Boot Onboarding:** Lightweight config presets (Universal Client / Dedicated Share Host / Web Store) and a crisp Getting Started setup dialog on first launch.
-- [ ] **Host-Anchored Public Chat Rooms & Live Comms:** Encrypted real-time text chat rooms over `agora/1` hosted by individual nodes (with host kick/ban/topic control), followed later by optional P2P Opus voice chat.
+## Phase 2: Protocol Upgrades, Media, Mail, Chat & Hardening (Complete — Core)
+- [x] **Byte-Range Media & Inline PDF Streaming:** `stat`, `get_range`, `peer_stat`, `peer_get_range` feeding the loopback HTTP 206 bridge with `Range: bytes=-N` suffix reads for inline PDF viewing and Celluloid/mpv streaming.
+- [x] **Async P2P Mail (`mail/` & `mail_tab.py`):** SQLite inbox/outbox, Ed25519 `v2` envelopes, editable `Box:` mailbox dropdown, **Delete** (Inbox + Outbox retry cancellation), 60s auto-refresh, and blue unread tab dot.
+- [x] **Hardened Clearnet Bridge (`agora-connect` Firefox):** Single-connection `firejail`-sandboxed Firefox launcher with disposable mode, `mozilla.cfg`, `policies.json`, and uBlock Origin.
+- [x] **Modular Portal Architecture & QoL Drop:** Split into `viewer/portal/`, added **`Local` | `Peer`** collapsible folder trees, `[SITE]` collapsing, petname Connect bar resolution, missing `index.html` directory fallback, `.agora-meta.json` view-only controls (including PDF toolbar hiding), and live peer profile banners.
+- [x] **Node Templates & First-Boot Onboarding:** `WelcomeDialog` (First Steps + Quick Guide + startup toggle) and 4 real templates (`Universal Client`, `Dedicated Share Host`, `Web Store`, `Private Client`).
+- [x] **Hardened Multi-Layer Network Stack (Batch 3 + Option 1):** Root-namespace loopback-only `inet agora_root_cage`, `agora-root-lockdown.service`, `sysctl` hardening, pre-DHCP `agora-cage.service` ordering, `ifupdown`/`NetworkManager` raw-socket guards, `agora-sweep-nics.sh` (multi-NIC + Wi-Fi `wiphy` + hotplug `udev`), PMTUD + drop counters in `agora-ns.nft`, `UMask=0027`, and `agora-daemon.service` systemd hardening (`3.3 OK`).
+- [x] **Pooled Multiplexed QUIC (`PeerConnectionPool`):** Connection reuse with dial locking, multi-stream `accept_bi()`, `iroh` 1.2.0 async address telemetry, and deduplicated handshake logs.
+- [x] **RAM-Only Live P2P Chat Rooms (`chat/` & `chat_tab.py`):** Public/private hosted rooms, discovery + `agora://chat/` invite links, anti-spoofing QUIC `remote_id` binding, rate limits, host **Kick**, DND/blocklist gating, HTML escaping, monotonic background polling, and blue unread tab dot.
 - [ ] **Decentralized Moderation & Web-of-Trust:** Local content flags, opt-in signed community advisory feeds (`nsfw`, `scam`, `malware`, `spam`), and personal Web-of-Trust vouches/notes tied to cryptographic keys.
-- [ ] **Small-Business Storefront Backend (Signed JSON Orders):** Static HTML storefronts paired with Ed25519-signed JSON order payloads routed to the merchant's `orders@` mailbox and ingested into a private SQLite DB outside `~/Agora`—keeping payments completely non-custodial and payment-agnostic (e.g., Monero/Bitcoin URIs or manual invoice instructions).
+- [ ] **Small-Business Storefront Backend (Signed JSON Orders):** Extend the `Web Store` template with Ed25519-signed JSON order payloads routed to the merchant's `orders@` mailbox and ingested into a private SQLite DB outside `~/Agora`—keeping payments completely non-custodial and payment-agnostic.
+- [ ] **Bare-Metal Wi-Fi Support Inside `agora-ns`:** Pre-install `iw` and `wpasupplicant` on the base image to move and manage `phy80211` radios natively inside `agora-ns`.
+- [ ] **P2P Opus Voice Chat (Optional Future Extension):** Encrypted live voice rooms layered on top of `agora/1`.
 
 ## Phase 3: Offline AI Assistant & Legacy App Compatibility
 - [ ] **Offline Local LLM & Voice Assistant (`agora-llm.service` + `agora-agent.service`):**
-  - Run `llama.cpp` (`llama-server`) bound strictly to a Unix socket (`/run/agora/llm.sock`, zero TCP ports) with portable CPU + Vulkan support out of the box (auto-bypassing software `lavapipe` on GPU-less/VM hosts).
-  - Default to a fast, small offline model (e.g., Gemma 4 4B with reasoning disabled for low-latency conversational replies) paired with `/opt/agora/agent/system.md` and local SQLite FTS5 RAG over Agora docs.
+  - Run `llama.cpp` (`llama-server`) bound strictly to a Unix socket (`/run/agora/llm.sock`, zero TCP ports) with portable CPU + Vulkan support (auto-bypassing software `lavapipe` on GPU-less/VM hosts).
+  - Default to a fast, small offline model paired with `/opt/agora/agent/system.md` and local SQLite FTS5 RAG over Agora docs.
   - Wire `agora-agent.service` (`/run/agora/agent.sock`) for text + streaming voice (STT → LLM → sentence-buffered TTS) docked in `portal/agent_tab.py` and triggered via Cinnamon hotkey.
 - [ ] **Isolated Native Wine Integration:**
   - Disposable, completely offline Wine/containerized execution sandbox (Bubblewrap / Firejail + dedicated Wine prefix) for running legacy Windows `.exe` applications without network access or write access to the host home directory.
 
-## Phase 4: OS Polish, Desktop Experience & Base Apps
+## Phase 4: OS Polish, Desktop Experience & v0.01 Beta ISO
 - [ ] **Brutalist Dark-Mode Identity:** Solid black wallpaper, dark-mode Cinnamon panels/menus, dark-green accent palette, matching Qt/GTK themes, custom GRUB/Plymouth boot splash, and Agora Portal autostart.
-- [ ] **Curated Base Applications:** Strip unnecessary bloat from Debian 13 and pre-install essential offline-friendly tools (text/code editor, Celluloid, archive manager, terminal, basic image editor).
-- [ ] **Automated Bootable ISO (`scripts/`):** Reproducible hybrid live/install ISOs using Debian 13's `live-build` toolchain (`auto/` and `config/` trees with `includes.chroot`).
+- [ ] **Curated Base Applications:** Strip unnecessary bloat from Debian 13 and pre-install essential offline-friendly tools (editor, Celluloid, archive manager, terminal, image editor, `iw`, `wpasupplicant`).
+- [ ] **Automated Bootable ISO (`scripts/`):** Reproducible hybrid live/install **v0.01 beta** ISO using Debian 13's `live-build` toolchain (`auto/` and `config/` trees with `includes.chroot`, bundling all systemd units, drop-ins, `nftables` cages, `udev` rules, and `/opt/agora/`).
 
-## Phase 5: Seed Network & v0.1 Public Beta
+## Phase 5: Seed Network & Public Beta
 - [ ] **Multi-Node Seed Testbed:** Spin up 3 persistent test VMs (one full Cinnamon desktop + two headless Debian CLI seed nodes) plus a proof-of-concept decentralized software node (`.deb` / AppImage mini-repo).
-- [ ] **v0.1 Beta Release:** Publish signed ISO checksums (`SHA512SUMS`), a quick-start VM testing guide, and initial seed node tickets for community NAT traversal and firewall auditing.
+- [ ] **v0.01 Beta Release:** Publish signed ISO checksums (`SHA512SUMS`), a quick-start VM testing guide, clone-scrub automation, and initial seed node tickets for community NAT traversal and firewall auditing.
 
 ## Phase 6: Mobile Companion Client (Android)
 Because Agora's transport layer is built on `iroh-ffi`, the core networking engine remains identical on mobile—wrapping the same Rust QUIC engine, `agora/1` ALPN protocol, and `EndpointTicket` format under a native Kotlin layer via `uniffi-rs`.
