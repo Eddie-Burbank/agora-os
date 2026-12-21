@@ -264,3 +264,14 @@ def list_outbox() -> list[dict]:
 def mark_inbox_read(msg_id: str):
     with _conn() as con:
         con.execute("UPDATE inbox SET read = 1 WHERE msg_id = ?", (msg_id,))
+        
+def delete_inbox(msg_id: str) -> bool:
+    with _conn() as con:
+        cur = con.execute("DELETE FROM inbox WHERE msg_id = ?", (msg_id,))
+        return cur.rowcount > 0
+
+
+def delete_outbox(msg_id: str) -> bool:
+    with _conn() as con:
+        cur = con.execute("DELETE FROM outbox WHERE msg_id = ?", (msg_id,))
+        return cur.rowcount > 0
