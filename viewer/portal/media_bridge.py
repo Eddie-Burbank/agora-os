@@ -7,13 +7,17 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlparse
 
-from portal.config import AUDIO_EXTS, IMAGE_EXTS, STREAM_CHUNK_SIZE, VIDEO_EXTS
+from portal.config import AUDIO_EXTS, IMAGE_EXTS, PDF_EXTS, STREAM_CHUNK_SIZE, VIDEO_EXTS
 from portal.ipc import send_daemon_cmd
 
 
 def is_media(path: str) -> bool:
     low = path.lower()
     return low.endswith(AUDIO_EXTS) or low.endswith(VIDEO_EXTS) or low.endswith(IMAGE_EXTS)
+
+
+def is_pdf(path: str) -> bool:
+    return path.lower().endswith(PDF_EXTS)
 
 
 def is_playable_av(path: str) -> bool:
@@ -52,6 +56,10 @@ def launch_external_player(exe: str, name: str, url: str, rel_path: str) -> None
     )
 
 
+def _safe_inline_filename(rel_path: str) -> str:
+    return re.sub(r"[^A-Za-z0-9._ -]", "_", Path(rel_path).name) or "file"
+
+
 class AgoraMediaHandler(BaseHTTPRequestHandler):
     """Loopback-only HTTP 206 Partial Content bridge over /run/agora/daemon.sock."""
 
@@ -88,6 +96,11 @@ class AgoraMediaHandler(BaseHTTPRequestHandler):
             "length": length,
         })
 
+    def _effective_mime(self, rel_path: str, reported_mime: str) -> str:
+        if is_pdf(rel_path):
+            return "application/pdf"
+        return reported_mime or "application/octet-stream"
+
     def do_HEAD(self):
         rel_path, ticket = self._parse_params()
         if not rel_path:
@@ -97,10 +110,13 @@ class AgoraMediaHandler(BaseHTTPRequestHandler):
         if not info.get("ok"):
             self.send_error(404, info.get("error", "Not found"))
             return
+        mime_type = self._effective_mime(rel_path, info.get("mime", ""))
         self.send_response(200)
-        self.send_header("Content-Type", info["mime"])
+        self.send_header("Content-Type", mime_type)
         self.send_header("Content-Length", str(info["size"]))
         self.send_header("Accept-Ranges", "bytes")
+        if is_pdf(rel_path):
+            self.send_header("Content-Disposition", f'inline; filename="{_safe_inline_filename(rel_path)}"')
         self.end_headers()
 
     def do_GET(self):
@@ -114,8 +130,8 @@ class AgoraMediaHandler(BaseHTTPRequestHandler):
             self.send_error(404, info.get("error", "Not found"))
             return
 
-        total_size = info["size"]
-        mime_type = info["mime"]
+        total_size = int(info["size"])
+        mime_type = self._effective_mime(rel_path, info.get("mime", ""))
         range_header = self.headers.get("Range")
 
         start = 0
@@ -126,11 +142,22 @@ class AgoraMediaHandler(BaseHTTPRequestHandler):
             match = re.match(r"bytes=(\d*)-(\d*)", range_header.strip())
             if match:
                 s_str, e_str = match.groups()
-                if s_str:
-                    start = int(s_str)
-                if e_str:
-                    end = int(e_str)
-                if start >= total_size:
+                if s_str == "" and e_str != "":
+                    # Suffix byte range (used by PDF readers fetching EOF xref/trailer)
+                    suffix_len = int(e_str)
+                    if suffix_len <= 0:
+                        self.send_response(416)
+                        self.send_header("Content-Range", f"bytes */{total_size}")
+                        self.end_headers()
+                        return
+                    start = max(0, total_size - suffix_len)
+                    end = total_size - 1
+                else:
+                    if s_str:
+                        start = int(s_str)
+                    if e_str:
+                        end = int(e_str)
+                if start >= total_size or start > end:
                     self.send_response(416)
                     self.send_header("Content-Range", f"bytes */{total_size}")
                     self.end_headers()
@@ -144,6 +171,8 @@ class AgoraMediaHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", mime_type)
         self.send_header("Accept-Ranges", "bytes")
         self.send_header("Content-Length", str(content_length))
+        if is_pdf(rel_path):
+            self.send_header("Content-Disposition", f'inline; filename="{_safe_inline_filename(rel_path)}"')
         if status == 206:
             self.send_header("Content-Range", f"bytes {start}-{end}/{total_size}")
         self.end_headers()

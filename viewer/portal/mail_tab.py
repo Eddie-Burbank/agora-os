@@ -1,4 +1,4 @@
-from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QTextCursor
 from PyQt6.QtWidgets import (
     QComboBox,
@@ -7,6 +7,7 @@ from PyQt6.QtWidgets import (
     QHeaderView,
     QLabel,
     QLineEdit,
+    QMessageBox,
     QPushButton,
     QSplitter,
     QTabWidget,
@@ -17,10 +18,12 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from portal.config import MAILBOX_PRESETS
 from portal.ipc import fmt_ts, run_daemon_async, safe_int
 from portal.profile import default_username
 
 SORT_ROLE = Qt.ItemDataRole.UserRole + 1
+AUTO_REFRESH_MS = 60_000
 
 
 class SortableTreeItem(QTreeWidgetItem):
@@ -36,11 +39,12 @@ class SortableTreeItem(QTreeWidgetItem):
 
 
 class MailTab(QWidget):
-    """P2P Mail tab: friendly addresses, anti-spoofing tags, mailboxes, Reply, Save/Block."""
+    """P2P Mail tab: friendly addresses, mailbox dropdown, delete, 60s auto-refresh, unread badge."""
     log_message = pyqtSignal(str)
     activate_tab = pyqtSignal()
     save_contact_requested = pyqtSignal(dict)
     block_node_requested = pyqtSignal(str, str)
+    unread_count_changed = pyqtSignal(int)
 
     def __init__(self, username: str | None = None, parent=None):
         super().__init__(parent)
@@ -49,11 +53,19 @@ class MailTab(QWidget):
         self.my_mail_address = ""
         self.my_username = username or default_username()
         self.current_inbox_msg: dict | None = None
+        self.current_outbox_msg: dict | None = None
         self._all_inbox_msgs: list[dict] = []
         self._contacts: list[dict] = []
         self._workers: list = []
+        self._inbox_loading = False
+        self._outbox_loading = False
 
         self._build_ui()
+
+        self._auto_timer = QTimer(self)
+        self._auto_timer.setInterval(AUTO_REFRESH_MS)
+        self._auto_timer.timeout.connect(lambda: self.refresh_mail(silent=True))
+        self._auto_timer.start()
 
     def set_identity(self, endpoint_id: str, ticket: str, mail_address: str = ""):
         self.my_endpoint_id = endpoint_id
@@ -99,7 +111,8 @@ class MailTab(QWidget):
         self.mailbox_filter.addItem("All Mailboxes", "")
         self.mailbox_filter.currentIndexChanged.connect(self._render_inbox_tree)
         btn_refresh = QPushButton("Refresh Mail")
-        btn_refresh.clicked.connect(self.refresh_mail)
+        btn_refresh.setToolTip("Auto-refreshes every 60 seconds")
+        btn_refresh.clicked.connect(lambda: self.refresh_mail(silent=False))
         top_bar.addWidget(lbl_mail)
         top_bar.addStretch()
         top_bar.addWidget(QLabel("Mailbox:"))
@@ -138,12 +151,17 @@ class MailTab(QWidget):
         self.btn_block_sender = QPushButton("Block Sender")
         self.btn_block_sender.setEnabled(False)
         self.btn_block_sender.clicked.connect(self._block_current_sender)
+        self.btn_delete_inbox = QPushButton("Delete")
+        self.btn_delete_inbox.setObjectName("dangerButton")
+        self.btn_delete_inbox.setEnabled(False)
+        self.btn_delete_inbox.clicked.connect(self.delete_inbox_message)
         self.btn_reply = QPushButton("Reply")
         self.btn_reply.setEnabled(False)
         self.btn_reply.clicked.connect(self.reply_to_inbox_message)
         inbox_actions.addStretch()
         inbox_actions.addWidget(self.btn_save_sender)
         inbox_actions.addWidget(self.btn_block_sender)
+        inbox_actions.addWidget(self.btn_delete_inbox)
         inbox_actions.addWidget(self.btn_reply)
         inbox_reader_layout.addLayout(inbox_actions)
 
@@ -177,12 +195,26 @@ class MailTab(QWidget):
         self.outbox_tree.sortItems(4, Qt.SortOrder.DescendingOrder)
         self.outbox_tree.itemClicked.connect(self.open_outbox_message)
 
+        outbox_reader_pane = QWidget()
+        outbox_reader_layout = QVBoxLayout(outbox_reader_pane)
+        outbox_reader_layout.setContentsMargins(0, 0, 0, 0)
+        outbox_actions = QHBoxLayout()
+        self.btn_delete_outbox = QPushButton("Delete Message")
+        self.btn_delete_outbox.setObjectName("dangerButton")
+        self.btn_delete_outbox.setToolTip("Removes locally; if still QUEUED, cancels automatic retries")
+        self.btn_delete_outbox.setEnabled(False)
+        self.btn_delete_outbox.clicked.connect(self.delete_outbox_message)
+        outbox_actions.addStretch()
+        outbox_actions.addWidget(self.btn_delete_outbox)
+        outbox_reader_layout.addLayout(outbox_actions)
+
         self.outbox_reader = QTextEdit()
         self.outbox_reader.setReadOnly(True)
         self.outbox_reader.setPlaceholderText("Select an outgoing message to inspect delivery status...")
+        outbox_reader_layout.addWidget(self.outbox_reader)
 
         outbox_split.addWidget(self.outbox_tree)
-        outbox_split.addWidget(self.outbox_reader)
+        outbox_split.addWidget(outbox_reader_pane)
         outbox_split.setSizes([240, 340])
         outbox_layout.addWidget(outbox_split)
         self.mail_subtabs.addTab(outbox_tab, "Outbox")
@@ -194,17 +226,18 @@ class MailTab(QWidget):
         to_row = QHBoxLayout()
         self.mail_to_input = QLineEdit()
         self.mail_to_input.setPlaceholderText("To: alias, mailbox@alias, handle@shortid, or EndpointTicket...")
-        self.mail_mailbox_input = QLineEdit("main")
-        self.mail_mailbox_input.setMaximumWidth(130)
-        self.mail_mailbox_input.setPlaceholderText("mailbox")
-        self.mail_mailbox_input.setToolTip("Target mailbox tag (e.g. main, orders, support)")
+        self.mail_mailbox_combo = QComboBox()
+        self.mail_mailbox_combo.setEditable(True)
+        self.mail_mailbox_combo.addItems(MAILBOX_PRESETS)
+        self.mail_mailbox_combo.setMinimumWidth(135)
+        self.mail_mailbox_combo.setToolTip("Pick a mailbox preset or type a custom tag (e.g. prints)")
         btn_self = QPushButton("Use My Address")
         btn_self.clicked.connect(
             lambda: self.mail_to_input.setText(self.my_mail_address or self.my_ticket)
         )
         to_row.addWidget(self.mail_to_input, 1)
         to_row.addWidget(QLabel("Box:"))
-        to_row.addWidget(self.mail_mailbox_input)
+        to_row.addWidget(self.mail_mailbox_combo)
         to_row.addWidget(btn_self)
         compose_layout.addLayout(to_row)
 
@@ -225,7 +258,7 @@ class MailTab(QWidget):
 
     def compose_to(self, target: str, mailbox: str = "main"):
         self.mail_to_input.setText(target.strip())
-        self.mail_mailbox_input.setText((mailbox or "main").strip())
+        self.mail_mailbox_combo.setCurrentText((mailbox or "main").strip())
         self.mail_subtabs.setCurrentIndex(2)
         self.activate_tab.emit()
         self.mail_subject_input.setFocus()
@@ -256,6 +289,7 @@ class MailTab(QWidget):
 
     def _render_inbox_tree(self):
         active_box = self.mailbox_filter.currentData() or ""
+        selected_id = self.current_inbox_msg.get("msg_id") if self.current_inbox_msg else None
         sort_col = self.inbox_tree.sortColumn()
         sort_order = self.inbox_tree.header().sortIndicatorOrder()
         if sort_col < 0:
@@ -272,7 +306,9 @@ class MailTab(QWidget):
         self.mail_subtabs.setTabText(
             0, f"Inbox ({unread} new)" if unread else f"Inbox ({len(self._all_inbox_msgs)})"
         )
+        self.unread_count_changed.emit(unread)
 
+        reselect_item = None
         for m in filtered:
             is_unread = not m.get("read")
             tag = "NEW" if is_unread else "READ"
@@ -290,60 +326,81 @@ class MailTab(QWidget):
             item.setData(3, SORT_ROLE, subject.lower())
             item.setData(4, SORT_ROLE, ts_val)
             self.inbox_tree.addTopLevelItem(item)
+            if selected_id and m.get("msg_id") == selected_id:
+                reselect_item = item
 
         self.inbox_tree.setSortingEnabled(True)
         self.inbox_tree.sortItems(sort_col, sort_order)
+        if reselect_item is not None:
+            self.inbox_tree.setCurrentItem(reselect_item)
 
-    def refresh_mail(self):
-        def _on_inbox(resp):
-            if not resp.get("ok"):
-                self.inbox_tree.clear()
-                self.log_message.emit(f"[ERR] Inbox load failed: {resp.get('error')}")
-                return
-            self._all_inbox_msgs = resp.get("messages", [])
-            self._update_mailbox_filter_options()
-            self._render_inbox_tree()
+    def refresh_mail(self, silent: bool = False):
+        if not self._inbox_loading:
+            self._inbox_loading = True
 
-        def _on_outbox(resp):
-            if not resp.get("ok"):
+            def _on_inbox(resp):
+                self._inbox_loading = False
+                if not resp.get("ok"):
+                    if not silent:
+                        self.inbox_tree.clear()
+                        self.log_message.emit(f"[ERR] Inbox load failed: {resp.get('error')}")
+                    return
+                self._all_inbox_msgs = resp.get("messages", [])
+                self._update_mailbox_filter_options()
+                self._render_inbox_tree()
+
+            run_daemon_async(self._workers, {"cmd": "mail_inbox"}, _on_inbox)
+
+        if not self._outbox_loading:
+            self._outbox_loading = True
+
+            def _on_outbox(resp):
+                self._outbox_loading = False
+                if not resp.get("ok"):
+                    if not silent:
+                        self.outbox_tree.clear()
+                        self.log_message.emit(f"[ERR] Outbox load failed: {resp.get('error')}")
+                    return
+
+                selected_id = self.current_outbox_msg.get("msg_id") if self.current_outbox_msg else None
+                sort_col = self.outbox_tree.sortColumn()
+                sort_order = self.outbox_tree.header().sortIndicatorOrder()
+                if sort_col < 0:
+                    sort_col, sort_order = 4, Qt.SortOrder.DescendingOrder
+
+                self.outbox_tree.setSortingEnabled(False)
                 self.outbox_tree.clear()
-                self.log_message.emit(f"[ERR] Outbox load failed: {resp.get('error')}")
-                return
+                msgs = resp.get("messages", [])
+                self.mail_subtabs.setTabText(1, f"Outbox ({len(msgs)})")
 
-            sort_col = self.outbox_tree.sortColumn()
-            sort_order = self.outbox_tree.header().sortIndicatorOrder()
-            if sort_col < 0:
-                sort_col, sort_order = 4, Qt.SortOrder.DescendingOrder
+                reselect_item = None
+                for m in msgs:
+                    status = m.get("status", "queued").upper()
+                    mailbox = str(m.get("mailbox") or "main")
+                    subject = m.get("subject", "")
+                    label = str(m.get("recipient_label") or "").strip()
+                    recip = str(m.get("recipient_ticket") or "")
+                    recip_disp = label or (f"{recip[:24]}..." if len(recip) > 24 else recip)
+                    ts_val = safe_int(m.get("created_at"))
+                    date_str = fmt_ts(ts_val)
 
-            self.outbox_tree.setSortingEnabled(False)
-            self.outbox_tree.clear()
-            msgs = resp.get("messages", [])
-            self.mail_subtabs.setTabText(1, f"Outbox ({len(msgs)})")
+                    item = SortableTreeItem([status, mailbox, subject, recip_disp, date_str])
+                    item.setData(0, Qt.ItemDataRole.UserRole, m)
+                    item.setData(0, SORT_ROLE, status.lower())
+                    item.setData(1, SORT_ROLE, mailbox.lower())
+                    item.setData(2, SORT_ROLE, subject.lower())
+                    item.setData(3, SORT_ROLE, recip_disp.lower())
+                    item.setData(4, SORT_ROLE, ts_val)
+                    self.outbox_tree.addTopLevelItem(item)
+                    if selected_id and m.get("msg_id") == selected_id:
+                        reselect_item = item
 
-            for m in msgs:
-                status = m.get("status", "queued").upper()
-                mailbox = str(m.get("mailbox") or "main")
-                subject = m.get("subject", "")
-                label = str(m.get("recipient_label") or "").strip()
-                recip = str(m.get("recipient_ticket") or "")
-                recip_disp = label or (f"{recip[:24]}..." if len(recip) > 24 else recip)
-                ts_val = safe_int(m.get("created_at"))
-                date_str = fmt_ts(ts_val)
+                self.outbox_tree.setSortingEnabled(True)
+                self.outbox_tree.sortItems(sort_col, sort_order)
+                if reselect_item is not None:
+                    self.outbox_tree.setCurrentItem(reselect_item)
 
-                item = SortableTreeItem([status, mailbox, subject, recip_disp, date_str])
-                item.setData(0, Qt.ItemDataRole.UserRole, m)
-                item.setData(0, SORT_ROLE, status.lower())
-                item.setData(1, SORT_ROLE, mailbox.lower())
-                item.setData(2, SORT_ROLE, subject.lower())
-                item.setData(3, SORT_ROLE, recip_disp.lower())
-                item.setData(4, SORT_ROLE, ts_val)
-                self.outbox_tree.addTopLevelItem(item)
-
-            self.outbox_tree.setSortingEnabled(True)
-            self.outbox_tree.sortItems(sort_col, sort_order)
-
-        run_daemon_async(self._workers, {"cmd": "mail_inbox"}, _on_inbox)
-        run_daemon_async(self._workers, {"cmd": "mail_outbox"}, _on_outbox)
+            run_daemon_async(self._workers, {"cmd": "mail_outbox"}, _on_outbox)
 
     def open_inbox_message(self, item: QTreeWidgetItem, _column: int = 0):
         m = item.data(0, Qt.ItemDataRole.UserRole)
@@ -352,6 +409,7 @@ class MailTab(QWidget):
         self.current_inbox_msg = m
         is_self = m.get("sender_id") == self.my_endpoint_id
         self.btn_reply.setEnabled(True)
+        self.btn_delete_inbox.setEnabled(True)
         self.btn_save_sender.setEnabled(not is_self)
         self.btn_block_sender.setEnabled(not is_self)
 
@@ -375,8 +433,73 @@ class MailTab(QWidget):
             run_daemon_async(
                 self._workers,
                 {"cmd": "mail_read", "msg_id": m["msg_id"]},
-                lambda _: self.refresh_mail(),
+                lambda _: self.refresh_mail(silent=True),
             )
+
+    def delete_inbox_message(self):
+        m = self.current_inbox_msg
+        if not m:
+            return
+        msg_id = m.get("msg_id", "")
+        subj = m.get("subject", "(no subject)")
+        confirm = QMessageBox.question(
+            self,
+            "Delete Message",
+            f"Delete '{subj}' from your Inbox?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if confirm != QMessageBox.StandardButton.Yes:
+            return
+
+        def _on_del(resp):
+            if resp.get("ok"):
+                self.log_message.emit(f"[MAIL] Deleted inbox message {msg_id[:8]}...")
+                self.current_inbox_msg = None
+                self.inbox_reader.clear()
+                self.btn_reply.setEnabled(False)
+                self.btn_delete_inbox.setEnabled(False)
+                self.btn_save_sender.setEnabled(False)
+                self.btn_block_sender.setEnabled(False)
+                self.refresh_mail(silent=True)
+            else:
+                self.log_message.emit(f"[ERR] Delete failed: {resp.get('error')}")
+
+        run_daemon_async(self._workers, {"cmd": "mail_delete", "box": "inbox", "msg_id": msg_id}, _on_del)
+
+    def delete_outbox_message(self):
+        m = self.current_outbox_msg
+        if not m:
+            return
+        msg_id = m.get("msg_id", "")
+        subj = m.get("subject", "(no subject)")
+        is_queued = str(m.get("status", "")).lower() == "queued"
+        prompt = (
+            f"Cancel delivery retries and delete '{subj}' from your Outbox?"
+            if is_queued
+            else f"Delete '{subj}' from your local Outbox?"
+        )
+        confirm = QMessageBox.question(
+            self,
+            "Delete Outbox Message",
+            prompt,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if confirm != QMessageBox.StandardButton.Yes:
+            return
+
+        def _on_del(resp):
+            if resp.get("ok"):
+                self.log_message.emit(f"[MAIL] Deleted outbox message {msg_id[:8]}...")
+                self.current_outbox_msg = None
+                self.outbox_reader.clear()
+                self.btn_delete_outbox.setEnabled(False)
+                self.refresh_mail(silent=True)
+            else:
+                self.log_message.emit(f"[ERR] Outbox delete failed: {resp.get('error')}")
+
+        run_daemon_async(self._workers, {"cmd": "mail_delete", "box": "outbox", "msg_id": msg_id}, _on_del)
 
     def _save_current_sender(self):
         m = self.current_inbox_msg
@@ -425,7 +548,7 @@ class MailTab(QWidget):
         )
 
         self.mail_to_input.setText(reply_to)
-        self.mail_mailbox_input.setText("main")
+        self.mail_mailbox_combo.setCurrentText("main")
         self.mail_subject_input.setText(re_subj)
         self.mail_body_input.setPlainText(quote_block)
         cur = self.mail_body_input.textCursor()
@@ -443,6 +566,8 @@ class MailTab(QWidget):
         m = item.data(0, Qt.ItemDataRole.UserRole)
         if not isinstance(m, dict):
             return
+        self.current_outbox_msg = m
+        self.btn_delete_outbox.setEnabled(True)
         err_line = f"Last Err: {m['last_error']}\n" if m.get("last_error") else ""
         label = m.get("recipient_label") or f"{m.get('recipient_ticket', '')[:48]}..."
         text = (
@@ -459,14 +584,13 @@ class MailTab(QWidget):
 
     def send_mail(self):
         target = self.mail_to_input.text().strip()
-        mailbox = self.mail_mailbox_input.text().strip() or "main"
+        mailbox = self.mail_mailbox_combo.currentText().strip() or "main"
         subject = self.mail_subject_input.text().strip()
         body = self.mail_body_input.toPlainText().strip()
         if not target or not body:
             self.log_message.emit("[ERR] Mail requires a recipient (alias/address/ticket) and a message body.")
             return
 
-        # If target already specifies mailbox@peer and Box is left at 'main', let daemon parse mailbox
         payload = {"cmd": "mail_send", "to": target, "subject": subject, "body": body}
         if mailbox.lower() != "main" or "@" not in target:
             payload["mailbox"] = mailbox
@@ -480,7 +604,7 @@ class MailTab(QWidget):
                 self.log_message.emit(f"[MAIL] Message {resp.get('msg_id', '')[:8]}... ({mb}) -> {st.upper()}")
                 self.mail_subject_input.clear()
                 self.mail_body_input.clear()
-                self.refresh_mail()
+                self.refresh_mail(silent=True)
                 self.mail_subtabs.setCurrentIndex(1)
             else:
                 self.log_message.emit(f"[ERR] Mail send failed: {resp.get('error')}")

@@ -5,7 +5,7 @@ from urllib.parse import urlparse
 
 from PyQt6.QtCore import Qt, QUrl, pyqtSignal
 from PyQt6.QtGui import QPixmap
-from PyQt6.QtWebEngineCore import QWebEnginePage
+from PyQt6.QtWebEngineCore import QWebEnginePage, QWebEngineSettings
 from PyQt6.QtWebEngineWidgets import QWebEngineView
 from PyQt6.QtWidgets import (
     QCheckBox,
@@ -25,6 +25,7 @@ from portal.ipc import DownloadWorker, MetaWorker, run_daemon_async
 from portal.media_bridge import (
     build_media_url,
     is_media,
+    is_pdf,
     is_playable_av,
     launch_external_player,
 )
@@ -42,12 +43,14 @@ class AgoraWebPage(QWebEnginePage):
 
 
 class BrowserTab(QWidget):
-    """Files & Media tab: petname Connect bar, scoped/live search, Peer card, streaming, view-only."""
+    """Files & Media tab: petnames, scoped/live search, Peer card, PDF/media streaming, view-only."""
     log_message = pyqtSignal(str)
     activate_tab = pyqtSignal()
     mail_requested = pyqtSignal(str, str)
     save_contact_requested = pyqtSignal(dict)
     block_node_requested = pyqtSignal(str, str)
+    browse_peer_requested = pyqtSignal(str, str)
+    chat_requested = pyqtSignal(str, str)
 
     def __init__(self, media_port: int, external_player: tuple[str | None, str | None], parent=None):
         super().__init__(parent)
@@ -63,6 +66,7 @@ class BrowserTab(QWidget):
         self._workers: list = []
         self.current_file = None  # tuple: (rel_path, ticket_or_None)
         self.current_downloadable = True
+        self._pdf_toolbar_hidden = False
         self._meta_seq = 0
         self._nav_history: list[str] = []
         self._nav_index = -1
@@ -85,6 +89,17 @@ class BrowserTab(QWidget):
         self._refresh_search_scopes()
         if self._active_peer and self._active_peer.get("ticket"):
             self._render_peer_banner(self._active_peer)
+
+    def _display_host_for_peer(self, endpoint_id: str, ticket: str, fallback: str | None = None) -> str:
+        if fallback:
+            return fallback
+        c = self._contacts_by_id.get(endpoint_id) if endpoint_id else None
+        if c and c.get("alias"):
+            return c["alias"]
+        for contact in self._contacts_by_id.values():
+            if contact.get("ticket") == ticket and contact.get("alias"):
+                return contact["alias"]
+        return ticket
 
     def _build_ui(self):
         layout = QVBoxLayout(self)
@@ -171,6 +186,8 @@ class BrowserTab(QWidget):
         pb_text.addWidget(self.peer_name_lbl)
         pb_text.addWidget(self.peer_bio_lbl)
 
+        self.btn_peer_browse = QPushButton("Browse Files")
+        self.btn_peer_browse.clicked.connect(self._browse_active_peer)
         self.btn_peer_mail = QPushButton("Mail")
         self.btn_peer_mail.clicked.connect(self._mail_active_peer)
         self.btn_peer_save = QPushButton("Save Contact")
@@ -180,6 +197,7 @@ class BrowserTab(QWidget):
 
         pb_row.addWidget(self.peer_avatar_lbl)
         pb_row.addLayout(pb_text, 1)
+        pb_row.addWidget(self.btn_peer_browse)
         pb_row.addWidget(self.btn_peer_mail)
         pb_row.addWidget(self.btn_peer_save)
         pb_row.addWidget(self.btn_peer_block)
@@ -207,6 +225,11 @@ class BrowserTab(QWidget):
 
         self.web_view = QWebEngineView()
         self.web_page = AgoraWebPage(self.web_view)
+        settings = self.web_page.settings()
+        for attr_name in ("PluginsEnabled", "PdfViewerEnabled"):
+            attr = getattr(QWebEngineSettings.WebAttribute, attr_name, None)
+            if attr is not None:
+                settings.setAttribute(attr, True)
         self.web_page.agoraLinkClicked.connect(self.handle_agora_url)
         self.web_page.loadFinished.connect(lambda _ok: self._apply_view_only_dom())
         self.web_view.setPage(self.web_page)
@@ -354,6 +377,14 @@ class BrowserTab(QWidget):
         self.peer_avatar_lbl.clear()
         self.peer_avatar_lbl.setText((name.strip()[:2] or "PR").upper())
 
+    def _browse_active_peer(self):
+        if not self._active_peer or not self._active_peer.get("ticket"):
+            return
+        ticket = self._active_peer["ticket"]
+        eid = self._active_peer.get("endpoint_id", "")
+        label = self._display_host_for_peer(eid, ticket, self._active_peer.get("username") or None)
+        self.browse_peer_requested.emit(ticket, label)
+
     def _mail_active_peer(self):
         if not self._active_peer:
             return
@@ -417,6 +448,7 @@ class BrowserTab(QWidget):
     def go_home(self, record: bool = True):
         self.current_file = None
         self.current_downloadable = True
+        self._pdf_toolbar_hidden = False
         self._meta_seq += 1
         self._clear_peer_banner()
         self.current_file_label.setText("No file selected")
@@ -464,10 +496,9 @@ class BrowserTab(QWidget):
                 self.handle_agora_url(f"agora://visit/{first_seg}/{subpath}")
                 return
 
-            # Try resolving as saved petname / handle@shortid before falling back to search
             def _on_resolved(resp):
                 if resp.get("ok") and resp.get("ticket"):
-                    self.handle_agora_url(f"agora://visit/{resp['ticket']}/{subpath}")
+                    self._visit_resolved_peer(resp["ticket"], subpath, display_target=resp.get("alias") or first_seg)
                 else:
                     self.search_input.setText(raw)
                     self.activate_tab.emit()
@@ -523,21 +554,63 @@ class BrowserTab(QWidget):
 
         self.web_page.runJavaScript(js, _on_links)
 
+    def _render_peer_directory(self, ticket: str, nav_host: str):
+        def _on_list(resp):
+            if not resp.get("ok"):
+                self.log_message.emit(f"[ERR] Directory listing failed: {resp.get('error')}")
+                return
+            files = [
+                f for f in resp.get("files", [])
+                if Path(f).name not in (".agora-meta.json", ".agora-site.json")
+            ]
+            items_html = "".join(
+                f"<li style='margin:6px 0;'>"
+                f"<a style='color:#35a854;text-decoration:none;' "
+                f"href='agora://visit/{html.escape(nav_host)}/{html.escape(f)}'>"
+                f"{html.escape(f)}</a></li>"
+                for f in files
+            ) or "<li style='color:#888;'>No public files shared.</li>"
+            safe_host = html.escape(nav_host)
+            self.web_view.setHtml(
+                f"<body style='background:#121212;color:#e0e0e0;font-family:sans-serif;padding:24px;'>"
+                f"<h2 style='color:#35a854;'>Index of {safe_host}</h2>"
+                f"<p style='color:#888;font-size:12px;'>No root index.html found — showing public files.</p>"
+                f"<ul style='list-style:none;padding-left:0;font-family:monospace;'>{items_html}</ul>"
+                f"</body>"
+            )
+            self.activate_tab.emit()
+            self.log_message.emit(f"[DIR] Listed {len(files)} file(s) from {nav_host}")
+
+        run_daemon_async(self._workers, {"cmd": "peer_list", "ticket": ticket}, _on_list)
+
+    def open_peer_path(self, ticket: str, rel_path: str, display_target: str | None = None):
+        self._visit_resolved_peer(ticket, rel_path, display_target=display_target)
+
     def _visit_resolved_peer(self, ticket: str, rel_path: str, display_target: str | None = None):
-        nav_host = display_target or ticket
+        nav_host = self._display_host_for_peer("", ticket, display_target)
         self.record_nav(f"agora://visit/{nav_host}/{rel_path}")
         self._load_peer_banner(ticket)
+        if is_pdf(rel_path):
+            self._render_pdf(rel_path, ticket)
+            return
         if is_media(rel_path):
             self._render_media(rel_path, ticket)
             return
         self.log_message.emit(f"[...] Visiting {rel_path} on peer {nav_host[:16]}...")
         self._set_current_file(rel_path, ticket)
+
+        def _on_get(r):
+            if r.get("ok"):
+                self._render_content(rel_path, r["content"])
+            elif rel_path == "index.html" and "not found" in str(r.get("error", "")).lower():
+                self._render_peer_directory(ticket, nav_host)
+            else:
+                self.log_message.emit(f"[ERR] {r.get('error')}")
+
         run_daemon_async(
             self._workers,
             {"cmd": "peer_get", "ticket": ticket, "path": rel_path},
-            lambda r: self._render_content(rel_path, r["content"])
-            if r.get("ok")
-            else self.log_message.emit(f"[ERR] {r.get('error')}"),
+            _on_get,
         )
 
     def handle_agora_url(self, url_str: str):
@@ -560,6 +633,14 @@ class BrowserTab(QWidget):
             if target:
                 self.mail_requested.emit(target, mailbox)
             return
+        
+        if action == "chat":
+         parts = rest.split("/", 1)
+         target = parts[0].strip()
+         room_id = parts[1].strip("/") if len(parts) > 1 and parts[1].strip("/") else "general"
+         if target:
+             self.chat_requested.emit(target, room_id)
+         return
 
         if action == "contact":
             ticket = rest.strip("/")
@@ -572,6 +653,9 @@ class BrowserTab(QWidget):
                 return
             self._clear_peer_banner()
             self.record_nav(f"agora://local/{rest}")
+            if is_pdf(rest):
+                self._render_pdf(rest)
+                return
             if is_media(rest):
                 self._render_media(rest)
                 return
@@ -596,7 +680,11 @@ class BrowserTab(QWidget):
             else:
                 def _on_res(resp):
                     if resp.get("ok") and resp.get("ticket"):
-                        self._visit_resolved_peer(resp["ticket"], rel_path, display_target=target)
+                        self._visit_resolved_peer(
+                            resp["ticket"],
+                            rel_path,
+                            display_target=resp.get("alias") or target,
+                        )
                     else:
                         self.log_message.emit(f"[ERR] Could not resolve node '{target}'.")
 
@@ -609,6 +697,9 @@ class BrowserTab(QWidget):
     def open_local_path(self, path: str):
         self._clear_peer_banner()
         self.record_nav(f"agora://local/{path}")
+        if is_pdf(path):
+            self._render_pdf(path)
+            return
         if is_media(path):
             self._render_media(path)
             return
@@ -650,8 +741,11 @@ class BrowserTab(QWidget):
             self.log_message.emit(f"[{tag_prefix}] '{query}' -> {len(results)} result(s)")
             for r in results:
                 eid = r.get("endpoint_id", "")
+                local_contact = self._contacts_by_id.get(eid)
                 if eid == self.my_endpoint_id:
                     tag = "LOCAL"
+                elif local_contact and local_contact.get("alias"):
+                    tag = f"@{local_contact['alias']}"
                 elif r.get("alias"):
                     tag = f"@{r['alias']}"
                 elif r.get("handle"):
@@ -673,7 +767,7 @@ class BrowserTab(QWidget):
         if is_local:
             self.open_local_path(path)
         else:
-            disp = meta.get("alias") or None
+            disp = self._display_host_for_peer(meta.get("endpoint_id", ""), meta["ticket"], meta.get("alias"))
             self._visit_resolved_peer(meta["ticket"], path, display_target=disp)
 
     def _render_content(self, path: str, content: str):
@@ -686,6 +780,14 @@ class BrowserTab(QWidget):
                 f"<pre style='white-space:pre-wrap;font-family:monospace;'>{escaped}</pre></body>"
             )
         self.activate_tab.emit()
+
+    def _render_pdf(self, path: str, ticket: str | None = None):
+        self._pdf_toolbar_hidden = False
+        self._set_current_file(path, ticket)
+        url = build_media_url(self.media_port, path, ticket)
+        self.web_view.load(QUrl(url))
+        self.activate_tab.emit()
+        self.log_message.emit(f"[PDF] {path} (127.0.0.1:{self.media_port})")
 
     def _render_media(self, path: str, ticket: str | None = None):
         self._set_current_file(path, ticket)
@@ -778,6 +880,10 @@ class BrowserTab(QWidget):
             self.btn_open_external.setEnabled(False)
             self.view_only_label.setVisible(True)
             self.web_view.setContextMenuPolicy(Qt.ContextMenuPolicy.NoContextMenu)
+            if is_pdf(path) and not self._pdf_toolbar_hidden:
+                self._pdf_toolbar_hidden = True
+                url = build_media_url(self.media_port, path, ticket)
+                self.web_view.load(QUrl(f"{url}#toolbar=0&navpanes=0"))
 
         self._apply_view_only_dom()
 
