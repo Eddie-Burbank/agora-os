@@ -269,9 +269,26 @@ async def handle_peer_connection(incoming, endpoint_id: str):
 
         await send.write_all(json.dumps(resp).encode("utf-8"))
         await send.finish()
-    except Exception as e:
-        print(f"[agora-daemon] Peer request error: {e!r}")
 
+        # Keep send/stream/conn alive until the peer finishes reading and closes
+        closed_fn = getattr(conn, "closed", None)
+        res = None
+        if callable(closed_fn):
+            try:
+                res = closed_fn()
+            except Exception:
+                res = None
+        if hasattr(res, "__await__"):
+            try:
+                await asyncio.wait_for(res, timeout=5.0)
+            except Exception:
+                pass
+        else:
+            await asyncio.sleep(2.0)
+    except Exception as e:
+            print(f"[agora-daemon] Peer request error: {e!r}", file=sys.stderr, flush=True)
+            traceback.print_exc()
+            sys.stderr.flush()
 
 async def accept_loop(endpoint: iroh.Endpoint, endpoint_id: str):
     while not endpoint.is_closed():
@@ -633,6 +650,7 @@ async def main():
     server = await asyncio.start_unix_server(
         lambda r, w: handle_unix_client(endpoint, r, w),
         path=SOCKET_PATH,
+        limit=2 * 1024 * 1024,
     )
     os.chmod(SOCKET_PATH, 0o660)
     print(f"[agora-daemon] Unix bridge ready at {SOCKET_PATH}")
