@@ -76,6 +76,34 @@ A modular, dark-mode 3-pane PyQt6 + QtWebEngine desktop hub (`agora_portal.py` +
 
 ---
 
+## Development Progress Screenshots:
+
+<img width="100%" alt="1" src="https://github.com/user-attachments/assets/31df1f5c-3eea-45b3-a90b-064b564d9b2a" />
+
+<img width="100%" alt="2" src="https://github.com/user-attachments/assets/a9b17a02-56f2-40f1-8fd9-121033725a8f" />
+
+<img width="100%" alt="3" src="https://github.com/user-attachments/assets/f403f5a5-0bf8-4c63-966e-9e273448e250" />
+
+<img width="100%" alt="4" src="https://github.com/user-attachments/assets/adc2de81-98c8-4717-a39e-95b60b308adc" />
+
+<img width="100%" alt="5" src="https://github.com/user-attachments/assets/8d874fee-8c29-4851-a792-dabb7859ed2f" />
+
+<img width="100%" alt="6" src="https://github.com/user-attachments/assets/0ae35c38-01b4-45fc-a21f-b4f7da145b75" />
+
+<img width="100%" alt="7" src="https://github.com/user-attachments/assets/1b8a4526-7385-4b01-ae2b-45d75e14f53c" />
+
+<img width="100%" alt="11" src="https://github.com/user-attachments/assets/d173d6ee-7463-4876-90da-9ae797eca008" />
+
+## Live P2P Test:
+
+<img width="100%" alt="8" src="https://github.com/user-attachments/assets/df6c91d2-5755-438e-8d37-0eb915e1b297" />
+
+<img width="100%" alt="9" src="https://github.com/user-attachments/assets/2952ac3b-bb3d-4671-bba5-8d700fe961a3" />
+
+<img wwidth="100%" alt="10" src="https://github.com/user-attachments/assets/8552b7e9-014a-429a-b694-722f2e22492a" />
+
+---
+
 # Agora OS — Development Roadmap
 
 A living blueprint for building Agora OS: an offline-first, tracker-free Debian 13 (Trixie) desktop with native encrypted P2P publishing.
