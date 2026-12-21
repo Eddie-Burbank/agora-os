@@ -88,6 +88,8 @@ A modular, dark-mode 3-pane PyQt6 + QtWebEngine desktop hub (`agora_portal.py` +
 
 <img width="100%" alt="5" src="https://github.com/user-attachments/assets/8d874fee-8c29-4851-a792-dabb7859ed2f" />
 
+<img width="100%" alt="12" src="https://github.com/user-attachments/assets/5ae5a1dd-07f0-4ee5-a8f3-0bac8779aa78" />
+
 <img width="100%" alt="6" src="https://github.com/user-attachments/assets/0ae35c38-01b4-45fc-a21f-b4f7da145b75" />
 
 <img width="100%" alt="7" src="https://github.com/user-attachments/assets/1b8a4526-7385-4b01-ae2b-45d75e14f53c" />
