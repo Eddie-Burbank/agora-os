@@ -1,10 +1,12 @@
 import base64
+import ctypes
+import os
 import shutil
 import subprocess
 from pathlib import Path, PurePosixPath
 
 from PyQt6.QtCore import Qt, QTimer
-from PyQt6.QtGui import QColor, QIcon, QPainter, QPixmap
+from PyQt6.QtGui import QColor, QFont, QIcon, QKeySequence, QPainter, QPen, QPixmap, QShortcut
 from PyQt6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -14,8 +16,10 @@ from PyQt6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMainWindow,
+    QMenu,
     QPushButton,
     QSplitter,
+    QSystemTrayIcon,
     QTabWidget,
     QTextEdit,
     QTreeWidget,
@@ -25,11 +29,11 @@ from PyQt6.QtWidgets import (
 )
 
 from portal.browser_tab import BrowserTab
+from portal.chat_tab import ChatTab
 from portal.config import PROFILE_DIR
 from portal.contacts_tab import ContactsTab
 from portal.ipc import run_daemon_async
 from portal.mail_tab import MailTab
-from portal.chat_tab import ChatTab
 from portal.media_bridge import MediaBridge, detect_external_player
 from portal.onboarding import (
     AGORA_ROOT,
@@ -63,8 +67,119 @@ def _make_dot_icon(color_hex: str = "#3b82f6", size: int = 10) -> QIcon:
     return QIcon(pm)
 
 
+def _make_portal_tray_icon(unread: bool = False, size: int = 32) -> QIcon:
+    pm = QPixmap(size, size)
+    pm.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pm)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+    # Dark brutalist square with green border and 'A' glyph
+    painter.setBrush(QColor("#111111"))
+    painter.setPen(QPen(QColor("#35a854"), 2))
+    painter.drawRoundedRect(2, 2, size - 4, size - 4, 5, 5)
+
+    font = QFont("monospace", int(size * 0.52), QFont.Weight.Bold)
+    painter.setFont(font)
+    painter.setPen(QColor("#35a854"))
+    painter.drawText(pm.rect(), Qt.AlignmentFlag.AlignCenter, "A")
+
+    if unread:
+        dot_sz = 10
+        painter.setBrush(QColor("#3b82f6"))
+        painter.setPen(QPen(QColor("#111111"), 1.5))
+        painter.drawEllipse(size - dot_sz - 1, 1, dot_sz, dot_sz)
+
+    painter.end()
+    return QIcon(pm)
+
+
+def _set_x11_skip_taskbar(win_id: int, skip_pager: bool = False) -> bool:
+    """Ask the X11 window manager (Muffin/Cinnamon) to omit this window from the panel taskbar."""
+    if not win_id or not os.environ.get("DISPLAY"):
+        return False
+    try:
+        libx11 = ctypes.cdll.LoadLibrary("libX11.so.6")
+    except OSError:
+        return False
+
+    class _XClientMessageData(ctypes.Union):
+        _fields_ = [
+            ("b", ctypes.c_char * 20),
+            ("s", ctypes.c_short * 10),
+            ("l", ctypes.c_long * 5),
+        ]
+
+    class _XClientMessageEvent(ctypes.Structure):
+        _fields_ = [
+            ("type", ctypes.c_int),
+            ("serial", ctypes.c_ulong),
+            ("send_event", ctypes.c_int),
+            ("display", ctypes.c_void_p),
+            ("window", ctypes.c_ulong),
+            ("message_type", ctypes.c_ulong),
+            ("format", ctypes.c_int),
+            ("data", _XClientMessageData),
+        ]
+
+    class _XEvent(ctypes.Union):
+        _fields_ = [
+            ("type", ctypes.c_int),
+            ("xclient", _XClientMessageEvent),
+            ("pad", ctypes.c_long * 24),
+        ]
+
+    libx11.XOpenDisplay.argtypes = [ctypes.c_char_p]
+    libx11.XOpenDisplay.restype = ctypes.c_void_p
+    libx11.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
+    libx11.XDefaultRootWindow.restype = ctypes.c_ulong
+    libx11.XInternAtom.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
+    libx11.XInternAtom.restype = ctypes.c_ulong
+    libx11.XSendEvent.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_ulong,
+        ctypes.c_int,
+        ctypes.c_long,
+        ctypes.POINTER(_XEvent),
+    ]
+    libx11.XSendEvent.restype = ctypes.c_int
+    libx11.XFlush.argtypes = [ctypes.c_void_p]
+    libx11.XFlush.restype = ctypes.c_int
+    libx11.XCloseDisplay.argtypes = [ctypes.c_void_p]
+    libx11.XCloseDisplay.restype = ctypes.c_int
+
+    dpy = libx11.XOpenDisplay(None)
+    if not dpy:
+        return False
+    try:
+        root = libx11.XDefaultRootWindow(dpy)
+        wm_state = libx11.XInternAtom(dpy, b"_NET_WM_STATE", 0)
+        skip_tb = libx11.XInternAtom(dpy, b"_NET_WM_STATE_SKIP_TASKBAR", 0)
+        skip_pg = libx11.XInternAtom(dpy, b"_NET_WM_STATE_SKIP_PAGER", 0) if skip_pager else 0
+
+        ev = _XEvent()
+        ev.xclient.type = 33  # ClientMessage
+        ev.xclient.serial = 0
+        ev.xclient.send_event = 1
+        ev.xclient.display = dpy
+        ev.xclient.window = int(win_id)
+        ev.xclient.message_type = wm_state
+        ev.xclient.format = 32
+        ev.xclient.data.l[0] = 1  # _NET_WM_STATE_ADD
+        ev.xclient.data.l[1] = skip_tb
+        ev.xclient.data.l[2] = skip_pg
+        ev.xclient.data.l[3] = 1  # Normal application source
+        ev.xclient.data.l[4] = 0
+
+        mask = (1 << 20) | (1 << 19)  # SubstructureRedirectMask | SubstructureNotifyMask
+        libx11.XSendEvent(dpy, root, 0, mask, ctypes.byref(ev))
+        libx11.XFlush(dpy)
+        return True
+    finally:
+        libx11.XCloseDisplay(dpy)
+
+
 class AgoraPortal(QMainWindow):
-    def __init__(self):
+    def __init__(self, start_hidden: bool = False, start_fullscreen: bool = False):
         super().__init__()
         self.setWindowTitle("Agora Portal")
         self.resize(1340, 790)
@@ -79,10 +194,23 @@ class AgoraPortal(QMainWindow):
         self._daemon_avatar_bytes: bytes | None = None
         self._presence_synced = False
         self._unread_dot_icon = _make_dot_icon("#3b82f6", 10)
+        self._tray_icon_normal = _make_portal_tray_icon(unread=False)
+        self._tray_icon_unread = _make_portal_tray_icon(unread=True)
+        self._mail_unread = 0
+        self._chat_unread = 0
         self._welcome_dlg: WelcomeDialog | None = None
+        self._welcome_pending = True
+        self._really_quit = False
+        self._cleaned_up = False
+        self._was_fullscreen = bool(start_fullscreen)
+        self._tray: QSystemTrayIcon | None = None
+        self._tray_act_mail = None
+        self._tray_act_chat = None
         self._workers: list = []
         self.profile = load_profile()
         self.node_setup = load_node_setup()
+
+        self.setWindowIcon(self._tray_icon_normal)
 
         self._media_bridge = MediaBridge()
         self._media_bridge.start()
@@ -90,19 +218,174 @@ class AgoraPortal(QMainWindow):
 
         self._build_menu_bar()
         self._build_ui()
+        self._setup_tray()
+        self._setup_shortcuts()
         self._apply_profile_ui()
         self.refresh_status()
         self.refresh_local_files()
         self.mail_tab.refresh_mail()
         self.contacts_tab.refresh_all()
 
-        QTimer.singleShot(450, self._maybe_show_welcome)
+        if not start_hidden:
+            QTimer.singleShot(450, self._maybe_show_welcome)
 
-    def closeEvent(self, event):
+    def _setup_shortcuts(self):
+        self._sc_fullscreen = QShortcut(QKeySequence("F11"), self)
+        self._sc_fullscreen.activated.connect(self.toggle_fullscreen)
+
+    def _setup_tray(self):
+        if not QSystemTrayIcon.isSystemTrayAvailable():
+            # Retry once after 3s in case autostart ran slightly before Cinnamon's systray mounted
+            QTimer.singleShot(3000, self._retry_tray_init)
+            return
+        self._init_tray_icon()
+
+    def _retry_tray_init(self):
+        if self._tray is None and QSystemTrayIcon.isSystemTrayAvailable():
+            self._init_tray_icon()
+
+    def _init_tray_icon(self):
+        tray = QSystemTrayIcon(self._tray_icon_normal, self)
+        tray.setToolTip("Agora Portal — Ready")
+
+        menu = QMenu()
+        act_open = menu.addAction("Open Agora Portal")
+        act_open.triggered.connect(lambda: self.present_window())
+        menu.setDefaultAction(act_open)
+
+        menu.addSeparator()
+        act_files = menu.addAction("Files & Media")
+        act_files.triggered.connect(lambda: self._open_to_tab(self.browser_tab))
+
+        self._tray_act_mail = menu.addAction("P2P Mail")
+        self._tray_act_mail.triggered.connect(lambda: self._open_to_tab(self.mail_tab))
+
+        self._tray_act_chat = menu.addAction("Live Chat")
+        self._tray_act_chat.triggered.connect(lambda: self._open_to_tab(self.chat_tab))
+
+        menu.addSeparator()
+        act_quit = menu.addAction("Quit Agora Portal")
+        act_quit.triggered.connect(self.quit_portal)
+
+        tray.setContextMenu(menu)
+        tray.activated.connect(self._on_tray_activated)
+        tray.show()
+        self._tray = tray
+        self._update_tray_badge()
+
+    def _on_tray_activated(self, reason):
+        if reason in (
+            QSystemTrayIcon.ActivationReason.Trigger,
+            QSystemTrayIcon.ActivationReason.DoubleClick,
+        ):
+            if self.isVisible() and not self.isMinimized() and self.isActiveWindow():
+                self.hide()
+            else:
+                self.present_window()
+
+    def _open_to_tab(self, tab_widget: QWidget):
+        self.center_tabs.setCurrentWidget(tab_widget)
+        self.present_window()
+
+    def _update_tray_badge(self):
+        if self._tray is None:
+            return
+        total = self._mail_unread + self._chat_unread
+        self._tray.setIcon(self._tray_icon_unread if total > 0 else self._tray_icon_normal)
+        if total > 0:
+            parts = []
+            if self._mail_unread:
+                parts.append(f"{self._mail_unread} mail")
+            if self._chat_unread:
+                parts.append(f"{self._chat_unread} chat")
+            self._tray.setToolTip(f"Agora Portal — {', '.join(parts)} unread")
+        else:
+            self._tray.setToolTip("Agora Portal — Online")
+
+        if self._tray_act_mail is not None:
+            self._tray_act_mail.setText(
+                f"P2P Mail ({self._mail_unread})" if self._mail_unread > 0 else "P2P Mail"
+            )
+        if self._tray_act_chat is not None:
+            self._tray_act_chat.setText(
+                f"Live Chat ({self._chat_unread})" if self._chat_unread > 0 else "Live Chat"
+            )
+
+    def _apply_skip_taskbar(self):
+        if QApplication.platformName() == "xcb" and self.isVisible():
+            _set_x11_skip_taskbar(int(self.winId()))
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        QTimer.singleShot(0, self._apply_skip_taskbar)
+        QTimer.singleShot(80, self._apply_skip_taskbar)
+
+    def present_window(self, fullscreen: bool = False):
+        if fullscreen:
+            self._was_fullscreen = True
+        if self.isMinimized():
+            self.showNormal()
+        if self._was_fullscreen:
+            self.showFullScreen()
+        else:
+            self.showMaximized()
+        self.raise_()
+        self.activateWindow()
+        QTimer.singleShot(50, self._apply_skip_taskbar)
+        if self._welcome_pending:
+            QTimer.singleShot(250, self._maybe_show_welcome)
+
+    def toggle_fullscreen(self):
+        if self.isFullScreen():
+            self._was_fullscreen = False
+            self.showMaximized()
+        else:
+            self._was_fullscreen = True
+            self.showFullScreen()
+        QTimer.singleShot(50, self._apply_skip_taskbar)
+
+    def handle_external_command(self, payload: dict):
+        cmd = str(payload.get("cmd", "")).strip().lower()
+        fs = bool(payload.get("fullscreen", False))
+        if cmd == "noop":
+            return
+        if cmd == "quit":
+            self.quit_portal()
+            return
+        if cmd == "open_url":
+            url = str(payload.get("url", "")).strip()
+            self.present_window(fullscreen=fs)
+            if url:
+                self.browser_tab.handle_agora_url(url)
+            return
+        self.present_window(fullscreen=fs)
+
+    def cleanup_resources(self):
+        if self._cleaned_up:
+            return
+        self._cleaned_up = True
         if self._welcome_dlg is not None:
             self._welcome_dlg.close()
+        if self._tray is not None:
+            self._tray.hide()
         self._media_bridge.stop()
         self.chat_tab.stop_polling()
+
+    def quit_portal(self):
+        self._really_quit = True
+        self.cleanup_resources()
+        self.close()
+        QApplication.quit()
+
+    def closeEvent(self, event):
+        if not self._really_quit and self._tray is not None and self._tray.isVisible():
+            event.ignore()
+            if self._welcome_dlg is not None:
+                self._welcome_dlg.hide()
+            self.hide()
+            self.log("[UI] Minimized to tray (click tray or launcher to reopen instantly; Ctrl+Q to quit).")
+            return
+        self.cleanup_resources()
         super().closeEvent(event)
 
     def log(self, msg: str):
@@ -120,8 +403,14 @@ class AgoraPortal(QMainWindow):
         act_reindex = menu.addAction("Reindex Local Files")
         act_reindex.triggered.connect(self.reindex_local)
         menu.addSeparator()
+        act_fs = menu.addAction("Toggle Fullscreen (F11)")
+        act_fs.triggered.connect(self.toggle_fullscreen)
+        act_hide = menu.addAction("Hide to Tray")
+        act_hide.triggered.connect(self.close)
+        menu.addSeparator()
         act_quit = menu.addAction("Quit")
-        act_quit.triggered.connect(self.close)
+        act_quit.setShortcut("Ctrl+Q")
+        act_quit.triggered.connect(self.quit_portal)
 
     def _build_ui(self):
         splitter = QSplitter(Qt.Orientation.Horizontal)
@@ -198,7 +487,7 @@ class AgoraPortal(QMainWindow):
         btn_crawl_page = QPushButton("Crawl All Links on Page")
         left_layout.addWidget(btn_crawl_page)
 
-        # --- CENTER PANE: Tabs (Files & Media | P2P Mail | Contacts & Blocks) ---
+        # --- CENTER PANE: Tabs (Files & Media | P2P Mail | Live Chat | Contacts & Blocks) ---
         self.center_tabs = QTabWidget()
 
         self.browser_tab = BrowserTab(self._media_bridge.port, self.external_player)
@@ -212,14 +501,15 @@ class AgoraPortal(QMainWindow):
         self.mail_tab.activate_tab.connect(lambda: self.center_tabs.setCurrentWidget(self.mail_tab))
         self.mail_tab.unread_count_changed.connect(self._update_mail_tab_badge)
         self.center_tabs.addTab(self.mail_tab, "P2P Mail")
-        
+
         self.chat_tab = ChatTab(username=self.profile.get("username") or default_username())
         self.chat_tab.log_message.connect(self.log)
         self.chat_tab.activate_tab.connect(lambda: self.center_tabs.setCurrentWidget(self.chat_tab))
         self.chat_tab.unread_count_changed.connect(self._update_chat_tab_badge)
         self.center_tabs.addTab(self.chat_tab, "Live Chat")
         self.center_tabs.currentChanged.connect(
-            lambda _idx: self.chat_tab.set_tab_active(self.center_tabs.currentWidget() is self.chat_tab))
+            lambda _idx: self.chat_tab.set_tab_active(self.center_tabs.currentWidget() is self.chat_tab)
+        )
 
         self.contacts_tab = ContactsTab()
         self.contacts_tab.log_message.connect(self.log)
@@ -238,7 +528,7 @@ class AgoraPortal(QMainWindow):
         self.contacts_tab.crawl_target.connect(self.browser_tab.crawl_ticket)
         self.contacts_tab.mail_target.connect(self.mail_tab.compose_to)
         self.contacts_tab.directory_changed.connect(self._on_directory_changed)
-        
+
         self.browser_tab.chat_requested.connect(self.chat_tab.join_target)
         self.chat_tab.mail_requested.connect(self.mail_tab.compose_to)
         self.chat_tab.save_contact_requested.connect(self.contacts_tab.open_save_contact_dialog)
@@ -340,6 +630,9 @@ class AgoraPortal(QMainWindow):
             )
 
     def _maybe_show_welcome(self):
+        if not self._welcome_pending or not self.isVisible():
+            return
+        self._welcome_pending = False
         if self.node_setup.get("show_welcome_on_startup", True):
             self.open_getting_started()
 
@@ -443,26 +736,28 @@ class AgoraPortal(QMainWindow):
             self.log(f"[ERR] Could not open {AGORA_ROOT}: {e}")
 
     def _update_mail_tab_badge(self, unread: int):
+        self._mail_unread = max(0, int(unread))
         idx = self.center_tabs.indexOf(self.mail_tab)
-        if idx < 0:
-            return
-        if unread > 0:
-            self.center_tabs.setTabIcon(idx, self._unread_dot_icon)
-            self.center_tabs.setTabText(idx, f"P2P Mail ({unread})")
-        else:
-            self.center_tabs.setTabIcon(idx, QIcon())
-            self.center_tabs.setTabText(idx, "P2P Mail")
-            
+        if idx >= 0:
+            if self._mail_unread > 0:
+                self.center_tabs.setTabIcon(idx, self._unread_dot_icon)
+                self.center_tabs.setTabText(idx, f"P2P Mail ({self._mail_unread})")
+            else:
+                self.center_tabs.setTabIcon(idx, QIcon())
+                self.center_tabs.setTabText(idx, "P2P Mail")
+        self._update_tray_badge()
+
     def _update_chat_tab_badge(self, unread: int):
-     idx = self.center_tabs.indexOf(self.chat_tab)
-     if idx < 0:
-         return
-     if unread > 0:
-         self.center_tabs.setTabIcon(idx, self._unread_dot_icon)
-         self.center_tabs.setTabText(idx, f"Live Chat ({unread})")
-     else:
-         self.center_tabs.setTabIcon(idx, QIcon())
-         self.center_tabs.setTabText(idx, "Live Chat")
+        self._chat_unread = max(0, int(unread))
+        idx = self.center_tabs.indexOf(self.chat_tab)
+        if idx >= 0:
+            if self._chat_unread > 0:
+                self.center_tabs.setTabIcon(idx, self._unread_dot_icon)
+                self.center_tabs.setTabText(idx, f"Live Chat ({self._chat_unread})")
+            else:
+                self.center_tabs.setTabIcon(idx, QIcon())
+                self.center_tabs.setTabText(idx, "Live Chat")
+        self._update_tray_badge()
 
     def _on_directory_changed(self, contacts: list, peers: list):
         self._contacts_cache = list(contacts)
