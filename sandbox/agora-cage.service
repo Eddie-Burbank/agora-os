@@ -1,7 +1,10 @@
 [Unit]
 Description=Agora OS Network Isolation Cage
-After=network-online.target
-Wants=network-online.target
+DefaultDependencies=no
+After=local-fs.target systemd-udevd.service agora-root-lockdown.service
+Wants=systemd-udevd.service agora-root-lockdown.service
+Before=network-pre.target network.target agora-sweep-nics.service agora-daemon.service shutdown.target
+Conflicts=shutdown.target
 
 [Service]
 Type=oneshot

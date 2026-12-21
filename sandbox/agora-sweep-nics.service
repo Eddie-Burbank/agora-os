@@ -1,0 +1,12 @@
+[Unit]
+Description=Agora OS Sweep Extra & Hotplugged Physical NICs into agora-ns
+After=agora-root-lockdown.service agora-cage.service
+Before=agora-daemon.service
+Wants=agora-root-lockdown.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/agora/sandbox/agora-sweep-nics.sh
+
+[Install]
+WantedBy=multi-user.target

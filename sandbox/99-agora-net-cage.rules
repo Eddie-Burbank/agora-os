@@ -1,0 +1,1 @@
+ACTION=="add", SUBSYSTEM=="net", ENV{DEVPATH}!="/devices/virtual/*", RUN+="/usr/bin/systemctl --no-block start agora-sweep-nics.service"

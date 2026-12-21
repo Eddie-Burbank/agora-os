@@ -1,0 +1,15 @@
+[Unit]
+Description=Agora OS Root Namespace Loopback-Only Firewall Lockdown
+DefaultDependencies=no
+After=local-fs.target systemd-sysctl.service
+Before=network-pre.target network.target agora-cage.service
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/nftables.d/agora-root-cage.nft
+ExecReload=/usr/sbin/nft -f /etc/nftables.d/agora-root-cage.nft
+
+[Install]
+WantedBy=sysinit.target

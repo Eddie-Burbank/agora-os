@@ -1,19 +1,32 @@
 #!/usr/sbin/nft -f
-flush ruleset
+table inet agora_filter
+delete table inet agora_filter
 
 table inet agora_filter {
     chain input {
-        type filter hook input priority 0; policy drop;
+        type filter hook input priority filter; policy drop;
         iifname "lo" accept
         ct state established,related accept
         ct state invalid drop
+
+        # DHCPv4 lease renewals inside agora-ns
+        udp sport 67 udp dport 68 accept
+
+        # Path MTU Discovery & essential QUIC control messages
+        icmp type { destination-unreachable, time-exceeded, parameter-problem } limit rate 10/second accept
+        icmpv6 type { destination-unreachable, packet-too-big, time-exceeded, parameter-problem } limit rate 10/second accept
+
+        counter drop comment "agora-ns-drop-in"
     }
 
     chain forward {
-        type filter hook forward priority 0; policy drop;
+        type filter hook forward priority filter; policy drop;
+        counter drop comment "agora-ns-drop-fwd"
     }
 
     chain output {
-        type filter hook output priority 0; policy accept;
+        type filter hook output priority filter; policy accept;
+        oifname "lo" accept
+        ct state invalid drop
     }
 }

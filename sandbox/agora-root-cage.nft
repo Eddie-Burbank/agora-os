@@ -1,0 +1,21 @@
+table inet agora_root_cage
+delete table inet agora_root_cage
+
+table inet agora_root_cage {
+    chain input {
+        type filter hook input priority -10; policy drop;
+        iifname "lo" accept
+        counter drop comment "agora-root-drop-in"
+    }
+
+    chain output {
+        type filter hook output priority -10; policy drop;
+        oifname "lo" accept
+        counter drop comment "agora-root-drop-out"
+    }
+
+    chain forward {
+        type filter hook forward priority -10; policy drop;
+        counter drop comment "agora-root-drop-fwd"
+    }
+}
