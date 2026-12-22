@@ -260,9 +260,10 @@ Because `v0.01-prebeta` does not yet ship an in-guest VPN manager, **we recommen
 - [ ] **Offline Local LLM & Voice Assistant (`agora-llm.service` + `agora-agent.service`):** `llama.cpp` bound strictly to `/run/agora/llm.sock` (zero TCP ports) with portable CPU + Vulkan support, SQLite FTS5 RAG over local Agora docs, and optional STT/TTS voice control docked in `portal/agent_tab.py`.
 - [ ] **Isolated Native Wine Integration:** Disposable, offline Wine sandbox (Bubblewrap / Firejail + isolated prefix) for running legacy Windows `.exe` applications with zero network access and no host home write access.
 
-## Phase 5: Reproducible ISO & Seed Network (Planned)
+## Phase 5: Reproducible ISO, BYO VPN & Seed Network (Planned)
 - [ ] **Automated Bootable ISO (`scripts/`):** Reproducible hybrid live/install **v0.01 beta** ISO using Debian 13 `live-build`.
-- [ ] **Multi-Node Seed Testbed:** Persistent desktop + headless CLI seed nodes and a proof-of-concept decentralized software repository (`.deb` / AppImage node).
+- [ ] **Bring-Your-Own VPN Manager (`agora-vpn` — Bare-Metal `v1.0` Target):** Built-in WireGuard-first `.conf` manager (optional OpenVPN `.ovpn` + stdin-only credentials later) running strictly inside `agora-ns` under the same `python3 -I` privilege boundary as `agora-wifi`, paired with a Portal dialog (**Node → VPN...**), a kernel-level kill switch in `agora-ns.nft` (`inet agora_filter`), and a `/etc/dhcpcd.exit-hook` DNS-override guard. Supports importing a config from a no-logs provider (e.g., Mullvad, IVPN, Proton) or connecting to a user's own private single-user VPS (~$5/month WireGuard exit)—never a centralized developer-run exit server.
+- [ ] **Multi-Node Seed Testbed & Optional Relay:** Persistent desktop + headless CLI seed nodes, a proof-of-concept decentralized software repository (`.deb` / AppImage node), and documentation for opt-in self-hosted `iroh` relays (assisting encrypted QUIC hole-punching/fallback without handling clearnet web browsing).
 - [ ] **Web-of-Trust Advisory Feeds:** Opt-in signed community advisory lists (`nsfw`, `scam`, `malware`, `spam`) layered on top of local moderation.
 
 ## Phase 6: Mobile Companion & Voice Extensions (Future)
