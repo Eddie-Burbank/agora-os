@@ -275,3 +275,41 @@ def delete_outbox(msg_id: str) -> bool:
     with _conn() as con:
         cur = con.execute("DELETE FROM outbox WHERE msg_id = ?", (msg_id,))
         return cur.rowcount > 0
+
+
+def store_verified_notice(
+    msg_id: str,
+    sender_id: str,
+    sender_pubkey: str,
+    sender_ticket: str,
+    sender_handle: str,
+    mailbox: str,
+    subject: str,
+    body: str,
+    created_at: int | None = None,
+) -> bool:
+    """Insert an already Ed25519-verified site event (e.g. store order) into the local inbox."""
+    now = int(time.time())
+    ts = int(created_at or now)
+    with _conn() as con:
+        con.execute(
+            """
+            INSERT OR IGNORE INTO inbox
+                (msg_id, sender_id, sender_pubkey, sender_ticket, sender_handle, mailbox,
+                 subject, body, created_at, received_at, verified, read)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0)
+            """,
+            (
+                str(msg_id),
+                str(sender_id),
+                str(sender_pubkey),
+                str(sender_ticket or "").strip(),
+                sanitize_handle(str(sender_handle or "")),
+                sanitize_mailbox(mailbox),
+                str(subject or "(site notice)").strip()[:200],
+                str(body or ""),
+                ts,
+                now,
+            ),
+        )
+    return True
