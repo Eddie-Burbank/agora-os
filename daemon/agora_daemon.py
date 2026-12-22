@@ -113,7 +113,7 @@ def load_or_create_key() -> iroh.SecretKey:
 
 def load_node_profile() -> dict:
     defaults = {
-        "username": "citizen",
+        "username": "agora",
         "bio": "",
         "avatar_file": "",
         "node_online": True,
@@ -123,7 +123,7 @@ def load_node_profile() -> dict:
         if PROFILE_PATH.is_file():
             raw = json.loads(PROFILE_PATH.read_text(encoding="utf-8"))
             if isinstance(raw, dict):
-                defaults["username"] = agora_mail.sanitize_handle(str(raw.get("username") or "citizen")) or "citizen"
+                defaults["username"] = agora_mail.sanitize_handle(str(raw.get("username") or "agora")) or "agora"
                 defaults["bio"] = str(raw.get("bio") or "").strip()[:280]
                 defaults["avatar_file"] = str(raw.get("avatar_file") or "")
                 defaults["node_online"] = bool(raw.get("node_online", True))
