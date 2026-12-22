@@ -50,6 +50,7 @@ if [[ "$1" == "firefox" || "$1" == "firefox-esr" ]]; then
         env DISPLAY="$TARGET_DISPLAY" \
             XAUTHORITY="$TARGET_XAUTH" \
             XDG_RUNTIME_DIR="/run/user/$TARGET_UID" \
+            GTK_THEME="${GTK_THEME:-Mint-Y-Dark}" \
         firejail --apparmor "$FIREJAIL_HOME_ARG" firefox-esr --no-remote "${EXTRA_ARGS[@]}"
 fi
 

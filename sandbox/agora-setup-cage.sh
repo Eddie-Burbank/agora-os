@@ -46,7 +46,21 @@ fi
 echo "[4/5] Preparing namespace ($NS_NAME) and firewall before bringing NIC up..."
 ip netns list | awk '{print $1}' | grep -qx "$NS_NAME" || ip netns add "$NS_NAME"
 ip netns exec "$NS_NAME" ip link set lo up
-ip netns exec "$NS_NAME" nft -f "$SCRIPT_DIR/agora-ns.nft"
+mkdir -p "/etc/netns/$NS_NAME"
+touch "/etc/netns/$NS_NAME/resolv.conf"
+chmod 0644 "/etc/netns/$NS_NAME/resolv.conf"
+NFT_NS_FILE=""
+for cand in "$SCRIPT_DIR/agora-ns.nft" /opt/agora/sandbox/agora-ns.nft /etc/nftables.d/agora-ns.nft; do
+    if [[ -f "$cand" ]]; then
+        NFT_NS_FILE="$cand"
+        break
+    fi
+done
+if [[ -z "$NFT_NS_FILE" ]]; then
+    echo "Error: agora-ns.nft not found."
+    exit 1
+fi
+ip netns exec "$NS_NAME" nft -f "$NFT_NS_FILE"
 
 # Idempotency: if agora-ns already holds a non-loopback NIC, leave it intact.
 EXISTING_NS_NIC="$(ip netns exec "$NS_NAME" ip -o link show | awk -F': ' '$2 != "lo" {print $2; exit}' | cut -d@ -f1)"
@@ -83,15 +97,15 @@ find_primary_iface() {
 }
 
 IFACE=""
-for _ in {1..10}; do
+for _ in {1..5}; do
     if IFACE="$(find_primary_iface)"; then
         break
     fi
     sleep 1
 done
 if [[ -z "$IFACE" ]]; then
-    echo "No wired primary NIC found in root namespace after 10s."
-    exit 1
+    echo "[5/5] No wired primary NIC found; cage ready for Wi-Fi via agora-sweep-nics / agora-wifi."
+    exit 0
 fi
 
 echo "[5/5] Moving $IFACE directly into $NS_NAME and starting DHCP inside cage..."
@@ -101,7 +115,21 @@ ip link set "$IFACE" netns "$NS_NAME"
 ip netns exec "$NS_NAME" ip link set "$IFACE" up
 
 if command -v dhcpcd >/dev/null 2>&1; then
-    ip netns exec "$NS_NAME" dhcpcd -4 "$IFACE"
+    ip netns exec "$NS_NAME" dhcpcd -4 --nohook resolv.conf "$IFACE"
+    DNS_RAW=""
+    for _ in {1..10}; do
+        DNS_RAW="$(ip netns exec "$NS_NAME" dhcpcd -U "$IFACE" 2>/dev/null | awk -F= '/^(new_)?domain_name_servers=/{print $2; exit}' | tr -d "'\"")"
+        [[ -n "$DNS_RAW" ]] && break
+        sleep 0.5
+    done
+    if [[ -n "$DNS_RAW" ]]; then
+        {
+            for dns_ip in $DNS_RAW; do
+                echo "nameserver $dns_ip"
+            done
+        } > "/etc/netns/$NS_NAME/resolv.conf"
+        chmod 0644 "/etc/netns/$NS_NAME/resolv.conf"
+    fi
 elif command -v dhclient >/dev/null 2>&1; then
     ip netns exec "$NS_NAME" dhclient -4 "$IFACE"
 else

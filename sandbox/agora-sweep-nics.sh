@@ -23,6 +23,7 @@ for net_path in /sys/class/net/*; do
     [ "$iface" = "lo" ] && continue
     real_dev="$(readlink -f "$net_path" 2>/dev/null || true)"
     case "$real_dev" in
+        /sys/devices/virtual/mac80211_hwsim/*) ;;
         /sys/devices/virtual/*|"") continue ;;
     esac
     [ -e "${net_path}/device" ] || continue
@@ -37,6 +38,9 @@ for net_path in /sys/class/net/*; do
         if [ "$ns_ready" -eq 1 ] && [ -n "$IW_BIN" ] && [ -x "$IW_BIN" ]; then
             if "$IW_BIN" phy "$phy" set netns name "$NS"; then
                 log "Moved Wi-Fi radio ${phy} (via ${iface}) into ${NS} (kept down)."
+            if [ -f /var/lib/agora/wifi/networks.json ] && [ -x /usr/local/sbin/agora-wifi ]; then
+                systemctl --no-block start agora-wifi-autoconnect.service 2>/dev/null || true
+            fi
             else
                 log "WARN: Failed to move ${phy}; keeping ${iface} DOWN in root netns."
                 "$IP_BIN" link set "$iface" down 2>/dev/null || true

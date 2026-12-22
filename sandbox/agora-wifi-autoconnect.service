@@ -1,0 +1,11 @@
+[Unit]
+Description=Agora OS Caged Wi-Fi Auto-Connect (inside agora-ns)
+After=agora-cage.service agora-sweep-nics.service
+Wants=agora-sweep-nics.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/agora-wifi autoconnect --json
+
+[Install]
+WantedBy=multi-user.target
