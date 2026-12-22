@@ -217,6 +217,14 @@ The clean, wiped **`v0.01-prebeta`** golden **`.ova`** image is **available now*
    - Test `agora-connect` from a terminal (`ping -c 1 1.1.1.1` fails in root; `agora-connect ping -c 1 1.1.1.1`, `agora-connect firefox-esr --ephemeral`, and `agora-connect codium` work cleanly inside `agora-ns`).
    - *(Optional RF test)* Pass through a USB Wi-Fi adapter in VirtualBox USB settings and test **Node → Wi-Fi Networks... → Rescan Radios**.
 
+### Privacy & VPN Recommendations (Pre-Beta)
+
+Because `v0.01-prebeta` does not yet ship an in-guest VPN manager, **we recommend running a trusted VPN on your host OS or router** before booting the test VMs if you want to keep your residential IP off peer connections.
+
+- **What it helps with:** Hides your home IP address from direct `iroh` QUIC peers.
+- **What it does not do:** A VPN shifts trust to your VPN provider and is **not** multi-hop anonymity like Tor or I2P. Strict or symmetric NAT on some VPN providers can also limit direct UDP hole-punching and cause `iroh` to lean more heavily on relays.
+- **No central Agora-operated VPN:** Agora OS will **not** route user traffic through a developer-run central VPS. That would create a single point of trust, observation, bandwidth failure, and abuse liability—contradicting Agora's decentralized design. Bare-metal releases target a built-in, bring-your-own-config **`agora-vpn`** manager instead (see Phase 5 below).
+
 > **Pre-Beta Notice:** Agora OS `v0.01-prebeta` is **unaudited software intended for security research and testing**. Features such as **Wine Windows compatibility**, **offline local LLM assistant (`agora-llm.service`)**, **P2P Opus voice chat**, and **Android companion client** are actively in development for post-v0.01 releases.
 
 ---
