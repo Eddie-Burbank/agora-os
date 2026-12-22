@@ -1,0 +1,16 @@
+# Write leased DNS servers in-place inside agora-ns (survives bind-mount & renewals)
+_agora_ns="$(PATH="/usr/sbin:/sbin:/usr/bin:/bin:$PATH" ip netns identify "$$" 2>/dev/null || true)"
+if [ "$_agora_ns" = "agora-ns" ]; then
+    case "${reason:-}" in
+        BOUND|RENEW|REBIND|REBOOT|STATIC)
+            if [ -n "${new_domain_name_servers:-}" ] && [ -w /etc/netns/agora-ns/resolv.conf ]; then
+                {
+                    for _agora_dns in $new_domain_name_servers; do
+                        printf 'nameserver %s\n' "$_agora_dns"
+                    done
+                } > /etc/netns/agora-ns/resolv.conf
+                chmod 0644 /etc/netns/agora-ns/resolv.conf
+            fi
+            ;;
+    esac
+fi

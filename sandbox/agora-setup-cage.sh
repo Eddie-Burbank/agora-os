@@ -118,7 +118,13 @@ if command -v dhcpcd >/dev/null 2>&1; then
     ip netns exec "$NS_NAME" dhcpcd -4 --nohook resolv.conf "$IFACE"
     DNS_RAW=""
     for _ in {1..10}; do
-        DNS_RAW="$(ip netns exec "$NS_NAME" dhcpcd -U "$IFACE" 2>/dev/null | awk -F= '/^(new_)?domain_name_servers=/{print $2; exit}' | tr -d "'\"")"
+        DNS_RAW="$(
+            {
+                ip netns exec "$NS_NAME" dhcpcd -4 -U "$IFACE" 2>/dev/null || \
+                ip netns exec "$NS_NAME" dhcpcd -U "$IFACE" 2>/dev/null || \
+                true
+            } | awk -F= '/^(new_)?domain_name_servers=/{print $2; exit}' | tr -d "'\""
+        )"
         [[ -n "$DNS_RAW" ]] && break
         sleep 0.5
     done
