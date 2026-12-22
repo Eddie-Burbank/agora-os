@@ -125,14 +125,26 @@ Agora OS assumes two core truths:
 
 We prefer to be completely upfront about what Agora OS `v0.01-prebeta` does **not** yet solve:
 
-1. **Not an Anonymity Network (Unlike Tor/I2P):** `iroh` QUIC establishes direct peer-to-peer UDP connections where possible (or falls back to `n0` relays). Your IP address may be visible to peers you directly communicate with. Agora prioritizes **sovereignty, host isolation, and anti-surveillance** over multi-hop onion routing.
+1. **Not an Anonymity Network (Unlike Tor/I2P):** `iroh` QUIC establishes direct peer-to-peer UDP connections where possible (or falls back to `n0` relays). Your IP address may be visible to peers you directly communicate with. Agora prioritizes **sovereignty, host isolation, and anti-surveillance** over multi-hop onion routing. During pre-beta VM testing, run a VPN on your host or router if you want to reduce IP exposure (see Section 4.1 for trade-offs and the planned `v1.0` BYO `agora-vpn` design).
 2. **Host-Anchored Uptime:** Forums and Webstores live on the host node's machine. If the host goes offline, visitors cannot post new threads or place orders until the host returns.
 3. **No End-to-End Payload Encryption at Rest on Host:** Mail and site databases are signed (Ed25519) and transferred over encrypted QUIC (TLS 1.3), but stored as plaintext SQLite on the host node. Full-disk encryption (LUKS) at install time is recommended.
 4. **General `agora-connect` Execution Privilege:** While `agora-connect firefox-esr` drops privileges to the desktop user inside `firejail`, arbitrary CLI invocations (`agora-connect <cmd>`) execute via `sudo ip netns exec agora-ns` and therefore carry the user's sudo trust boundary. Only invoke trusted binaries through `agora-connect`, and avoid running untrusted scripts directly under `agora-connect` without dropping privileges or sandboxing.
 5. **In-Memory Relay/Site Session Cap & CSP `'unsafe-inline'`:** To let single-file community templates work seamlessly offline, `media_bridge.py` allows `'unsafe-inline'` scripts inside `[SITE]` pages. A malicious `[SITE]` page served by an untrusted peer could execute JS *inside its own QWebEngine view*, though it is restricted to its own scoped capability token and cannot reach the open internet or other sites.
 6. **Root-Equivalent `agora-wifi` Sudoers Surface:** While hardened with `python3 -I` and strict input validation, any local privilege escalation bug inside `/usr/local/sbin/agora-wifi` would yield root. Auditing that script is a top priority.
 7. **Hardware/VM Defaults:** The pre-beta `.ova` ships with documented test credentials (`agora:agora`, root `agora`) and a virtualized environment without full-disk encryption. Do **not** use the pre-beta test VM for high-risk real-world activity.
-8. **Unfinished Post-v0.01 Features:** Wine sandboxing, offline `llama.cpp` assistant, P2P Opus voice, opt-in Web-of-Trust advisory feeds, and the Android client are not yet implemented.
+8. **Unfinished Post-v0.01 Features:** BYO VPN manager (`agora-vpn`), Wine sandboxing, offline `llama.cpp` assistant, P2P Opus voice, opt-in Web-of-Trust advisory feeds, and the Android client are not yet implemented.
+
+---
+
+### 4.1 Host/Router VPN Guidance & Planned `agora-vpn` Design (`v1.0`, Not Yet Implemented)
+
+- **Pre-Beta Mitigation (Now):** Users testing the `.ova` are advised to run a VPN on their **host OS or router**. Wrapping VM traffic hides your residential IP from direct QUIC peers, though it transfers network-level trust to the VPN provider, does not provide multi-hop anonymity, and can increase reliance on QUIC relays under symmetric NAT.
+- **Why Agora OS Will Not Ship a Central Developer-Run VPN VPS:** Funneling all users through a single maintainer-rented server would recreate the centralized middleman Agora aims to avoid—concentrating IP visibility, abuse/legal liability on one account, bandwidth bottlenecks, shared datacenter IP/CAPTCHA friction, and single-IP NAT contention that degrades `iroh` hole-punching. An opt-in self-hosted `iroh` relay is the safer future alternative for connectivity, because it only carries encrypted QUIC relay traffic rather than acting as a clearnet exit.
+- **Planned Bare-Metal `v1.0` Architecture (`agora-vpn`):** Because `NetworkManager` is disabled by design, bare-metal releases will target a bring-your-own-config helper mirroring `/usr/local/sbin/agora-wifi`:
+  - **Protocols & User Choices:** WireGuard first (`.conf` import), with optional OpenVPN (`.ovpn` + stdin-only credentials) later. Users can import a config from a trusted no-logs provider (e.g., Mullvad, IVPN, Proton) or self-host a private single-user WireGuard exit on their own ~$5/month VPS—keeping cost, liability, and trust decentralized.
+  - **Privilege Boundary:** Isolated `#!/usr/bin/python3 -I` helper (`shell=False`) executing exclusively inside `agora-ns`, with imported configs stored under `/var/lib/agora/vpn/` (`0700 root:root`; config files `0600`) and exposed via **Node → VPN...** in Agora Portal.
+  - **Kernel-Level Kill Switch (`agora-ns.nft`):** When VPN mode is active, `inet agora_filter` restricts outbound traffic on physical `en*`/`wl*` interfaces to encrypted UDP packets aimed at the configured VPN endpoint IP/port (plus DHCP and optional local LAN subnets), failing closed if the tunnel drops.
+  - **DNS Leak Guard (`/etc/dhcpcd.exit-hook`):** While connected, `/etc/netns/agora-ns/resolv.conf` points at the VPN's DNS servers, and `/etc/dhcpcd.exit-hook` skips overwriting `resolv.conf` whenever `/run/agora/vpn-active` exists so routine DHCP renewals cannot revert DNS to the ISP router.
 
 ---
 
