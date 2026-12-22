@@ -1,0 +1,8 @@
+#!/bin/sh
+# Wait up to 20s for agora-daemon to bind /run/agora/daemon.sock on login
+i=0
+while [ ! -S /run/agora/daemon.sock ] && [ "$i" -lt 40 ]; do
+    sleep 0.5
+    i=$((i + 1))
+done
+exec agora-portal "$@"
