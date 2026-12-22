@@ -35,6 +35,8 @@ from portal.contacts_tab import ContactsTab
 from portal.ipc import run_daemon_async
 from portal.mail_tab import MailTab
 from portal.media_bridge import MediaBridge, detect_external_player
+from portal.sites_mod_tab import SitesModTab
+from portal.wifi_dialog import WifiDialog
 from portal.onboarding import (
     AGORA_ROOT,
     NodeTemplateDialog,
@@ -194,10 +196,12 @@ class AgoraPortal(QMainWindow):
         self._daemon_avatar_bytes: bytes | None = None
         self._presence_synced = False
         self._unread_dot_icon = _make_dot_icon("#3b82f6", 10)
+        self._mod_dot_icon = _make_dot_icon("#e06c3a", 10)
         self._tray_icon_normal = _make_portal_tray_icon(unread=False)
         self._tray_icon_unread = _make_portal_tray_icon(unread=True)
         self._mail_unread = 0
         self._chat_unread = 0
+        self._mod_attention = 0
         self._welcome_dlg: WelcomeDialog | None = None
         self._welcome_pending = True
         self._really_quit = False
@@ -206,6 +210,7 @@ class AgoraPortal(QMainWindow):
         self._tray: QSystemTrayIcon | None = None
         self._tray_act_mail = None
         self._tray_act_chat = None
+        self._tray_act_mod = None
         self._workers: list = []
         self.profile = load_profile()
         self.node_setup = load_node_setup()
@@ -225,6 +230,7 @@ class AgoraPortal(QMainWindow):
         self.refresh_local_files()
         self.mail_tab.refresh_mail()
         self.contacts_tab.refresh_all()
+        self.sites_mod_tab.refresh_sites(silent=True)
 
         if not start_hidden:
             QTimer.singleShot(450, self._maybe_show_welcome)
@@ -263,6 +269,12 @@ class AgoraPortal(QMainWindow):
         self._tray_act_chat = menu.addAction("Live Chat")
         self._tray_act_chat.triggered.connect(lambda: self._open_to_tab(self.chat_tab))
 
+        self._tray_act_mod = menu.addAction("Moderation")
+        self._tray_act_mod.triggered.connect(lambda: self._open_to_tab(self.sites_mod_tab))
+
+        act_wifi = menu.addAction("Wi-Fi Networks...")
+        act_wifi.triggered.connect(self.open_wifi_dialog)
+
         menu.addSeparator()
         act_quit = menu.addAction("Quit Agora Portal")
         act_quit.triggered.connect(self.quit_portal)
@@ -290,7 +302,7 @@ class AgoraPortal(QMainWindow):
     def _update_tray_badge(self):
         if self._tray is None:
             return
-        total = self._mail_unread + self._chat_unread
+        total = self._mail_unread + self._chat_unread + self._mod_attention
         self._tray.setIcon(self._tray_icon_unread if total > 0 else self._tray_icon_normal)
         if total > 0:
             parts = []
@@ -298,7 +310,9 @@ class AgoraPortal(QMainWindow):
                 parts.append(f"{self._mail_unread} mail")
             if self._chat_unread:
                 parts.append(f"{self._chat_unread} chat")
-            self._tray.setToolTip(f"Agora Portal — {', '.join(parts)} unread")
+            if self._mod_attention:
+                parts.append(f"{self._mod_attention} mod")
+            self._tray.setToolTip(f"Agora Portal — {', '.join(parts)} pending")
         else:
             self._tray.setToolTip("Agora Portal — Online")
 
@@ -309,6 +323,10 @@ class AgoraPortal(QMainWindow):
         if self._tray_act_chat is not None:
             self._tray_act_chat.setText(
                 f"Live Chat ({self._chat_unread})" if self._chat_unread > 0 else "Live Chat"
+            )
+        if self._tray_act_mod is not None:
+            self._tray_act_mod.setText(
+                f"Moderation ({self._mod_attention})" if self._mod_attention > 0 else "Moderation"
             )
 
     def _apply_skip_taskbar(self):
@@ -370,6 +388,7 @@ class AgoraPortal(QMainWindow):
             self._tray.hide()
         self._media_bridge.stop()
         self.chat_tab.stop_polling()
+        self.sites_mod_tab.stop_polling()
 
     def quit_portal(self):
         self._really_quit = True
@@ -397,6 +416,10 @@ class AgoraPortal(QMainWindow):
         act_welcome.triggered.connect(self.open_getting_started)
         act_tmpl = menu.addAction("Node Templates...")
         act_tmpl.triggered.connect(self.open_node_templates)
+        act_mod = menu.addAction("Site Moderation Overview")
+        act_mod.triggered.connect(lambda: self._open_to_tab(self.sites_mod_tab))
+        act_wifi = menu.addAction("Wi-Fi Networks...")
+        act_wifi.triggered.connect(self.open_wifi_dialog)
         menu.addSeparator()
         act_open_dir = menu.addAction("Open ~/Agora Folder")
         act_open_dir.triggered.connect(self.open_agora_folder)
@@ -514,6 +537,18 @@ class AgoraPortal(QMainWindow):
         self.contacts_tab = ContactsTab()
         self.contacts_tab.log_message.connect(self.log)
         self.center_tabs.addTab(self.contacts_tab, "Contacts & Blocks")
+
+        self.sites_mod_tab = SitesModTab()
+        self.sites_mod_tab.log_message.connect(self.log)
+        self.sites_mod_tab.attention_count_changed.connect(self._update_mod_tab_badge)
+        self.sites_mod_tab.open_site_requested.connect(self.browser_tab.open_local_path)
+        self.sites_mod_tab.blocklist_changed.connect(self.contacts_tab.refresh_all)
+        self.sites_mod_tab.open_blocklist_requested.connect(self._open_blocklist_tab)
+        self.center_tabs.addTab(self.sites_mod_tab, "Moderation")
+        self.center_tabs.currentChanged.connect(
+            lambda _idx: self.center_tabs.currentWidget() is self.sites_mod_tab
+            and self.sites_mod_tab.refresh_sites(silent=True)
+        )
 
         # Cross-tab signal wiring (zero circular imports)
         self.browser_tab.mail_requested.connect(self.mail_tab.compose_to)
@@ -716,6 +751,12 @@ class AgoraPortal(QMainWindow):
             self.reindex_local()
         else:
             self.refresh_local_files()
+        self.sites_mod_tab.refresh_sites(silent=True)
+
+    def open_wifi_dialog(self):
+        dlg = WifiDialog(self)
+        dlg.log_message.connect(self.log)
+        dlg.exec()
 
     def open_agora_folder(self):
         AGORA_ROOT.mkdir(parents=True, exist_ok=True)
@@ -758,6 +799,22 @@ class AgoraPortal(QMainWindow):
                 self.center_tabs.setTabIcon(idx, QIcon())
                 self.center_tabs.setTabText(idx, "Live Chat")
         self._update_tray_badge()
+
+    def _update_mod_tab_badge(self, count: int):
+        self._mod_attention = max(0, int(count))
+        idx = self.center_tabs.indexOf(self.sites_mod_tab)
+        if idx >= 0:
+            if self._mod_attention > 0:
+                self.center_tabs.setTabIcon(idx, self._mod_dot_icon)
+                self.center_tabs.setTabText(idx, f"Moderation ({self._mod_attention})")
+            else:
+                self.center_tabs.setTabIcon(idx, QIcon())
+                self.center_tabs.setTabText(idx, "Moderation")
+        self._update_tray_badge()
+
+    def _open_blocklist_tab(self):
+        self.center_tabs.setCurrentWidget(self.contacts_tab)
+        self.contacts_tab.subtabs.setCurrentIndex(2)
 
     def _on_directory_changed(self, contacts: list, peers: list):
         self._contacts_cache = list(contacts)
@@ -1171,6 +1228,7 @@ class AgoraPortal(QMainWindow):
             if resp.get("ok"):
                 self.log(f"[OK] Indexed {resp.get('indexed_files')} local file(s).")
                 self.refresh_local_files()
+                self.sites_mod_tab.refresh_sites(silent=True)
             else:
                 self.log(f"[ERR] Reindex failed: {resp.get('error')}")
 

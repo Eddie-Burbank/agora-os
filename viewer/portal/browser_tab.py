@@ -1,6 +1,6 @@
 import base64
 import html
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from urllib.parse import urlparse
 
 from PyQt6.QtCore import Qt, QUrl, pyqtSignal
@@ -24,10 +24,12 @@ from portal.config import AUDIO_EXTS, HOME_HTML, VIDEO_EXTS
 from portal.ipc import DownloadWorker, MetaWorker, run_daemon_async
 from portal.media_bridge import (
     build_media_url,
+    build_site_url,
     is_media,
     is_pdf,
     is_playable_av,
     launch_external_player,
+    register_site_session,
 )
 
 
@@ -36,8 +38,11 @@ class AgoraWebPage(QWebEnginePage):
     agoraLinkClicked = pyqtSignal(str)
 
     def acceptNavigationRequest(self, url: QUrl, _type, isMainFrame: bool) -> bool:
-        if url.scheme() == "agora":
+        scheme = url.scheme().lower()
+        if scheme == "agora":
             self.agoraLinkClicked.emit(url.toString())
+            return False
+        if scheme in ("http", "https") and url.host() != "127.0.0.1":
             return False
         return super().acceptNavigationRequest(url, _type, isMainFrame)
 
@@ -68,6 +73,7 @@ class BrowserTab(QWidget):
         self.current_downloadable = True
         self._pdf_toolbar_hidden = False
         self._meta_seq = 0
+        self._page_seq = 0
         self._nav_history: list[str] = []
         self._nav_index = -1
         self._nav_from_history = False
@@ -598,20 +604,7 @@ class BrowserTab(QWidget):
             return
         self.log_message.emit(f"[...] Visiting {rel_path} on peer {nav_host[:16]}...")
         self._set_current_file(rel_path, ticket)
-
-        def _on_get(r):
-            if r.get("ok"):
-                self._render_content(rel_path, r["content"])
-            elif rel_path == "index.html" and "not found" in str(r.get("error", "")).lower():
-                self._render_peer_directory(ticket, nav_host)
-            else:
-                self.log_message.emit(f"[ERR] {r.get('error')}")
-
-        run_daemon_async(
-            self._workers,
-            {"cmd": "peer_get", "ticket": ticket, "path": rel_path},
-            _on_get,
-        )
+        self._open_html_or_site(rel_path, ticket, nav_host=nav_host)
 
     def handle_agora_url(self, url_str: str):
         parsed = urlparse(url_str)
@@ -660,13 +653,7 @@ class BrowserTab(QWidget):
                 self._render_media(rest)
                 return
             self._set_current_file(rest, None)
-            run_daemon_async(
-                self._workers,
-                {"cmd": "get", "path": rest},
-                lambda r: self._render_content(rest, r["content"])
-                if r.get("ok")
-                else self.log_message.emit(f"[ERR] {r.get('error')}"),
-            )
+            self._open_html_or_site(rest, None, nav_host="LOCAL")
             return
 
         if action == "visit":
@@ -704,15 +691,8 @@ class BrowserTab(QWidget):
             self._render_media(path)
             return
 
-        def _on_get(resp):
-            if resp.get("ok"):
-                self._render_content(path, resp["content"])
-                self.log_message.emit(f"[VIEW] local://{path}")
-            else:
-                self.log_message.emit(f"[ERR] {resp.get('error')}")
-
         self._set_current_file(path, None)
-        run_daemon_async(self._workers, {"cmd": "get", "path": path}, _on_get)
+        self._open_html_or_site(path, None, nav_host="LOCAL")
 
     def run_search(self):
         query = self.search_input.text().strip()
@@ -769,6 +749,71 @@ class BrowserTab(QWidget):
         else:
             disp = self._display_host_for_peer(meta.get("endpoint_id", ""), meta["ticket"], meta.get("alias"))
             self._visit_resolved_peer(meta["ticket"], path, display_target=disp)
+
+    def _open_html_or_site(self, rel_path: str, ticket: str | None, nav_host: str = "LOCAL"):
+        self._page_seq += 1
+        seq = self._page_seq
+
+        def _fallback_get():
+            if seq != self._page_seq:
+                return
+            if ticket:
+                def _on_peer_get(r):
+                    if seq != self._page_seq:
+                        return
+                    if r.get("ok"):
+                        self._render_content(rel_path, r["content"])
+                    elif rel_path == "index.html" and "not found" in str(r.get("error", "")).lower():
+                        self._render_peer_directory(ticket, nav_host)
+                    else:
+                        self.log_message.emit(f"[ERR] {r.get('error')}")
+                run_daemon_async(
+                    self._workers,
+                    {"cmd": "peer_get", "ticket": ticket, "path": rel_path},
+                    _on_peer_get,
+                )
+            else:
+                def _on_local_get(resp):
+                    if seq != self._page_seq:
+                        return
+                    if resp.get("ok"):
+                        self._render_content(rel_path, resp["content"])
+                        self.log_message.emit(f"[VIEW] local://{rel_path}")
+                    else:
+                        self.log_message.emit(f"[ERR] {resp.get('error')}")
+                run_daemon_async(self._workers, {"cmd": "get", "path": rel_path}, _on_local_get)
+
+        if not rel_path.lower().endswith((".html", ".htm")):
+            _fallback_get()
+            return
+
+        parent = PurePosixPath(rel_path.replace("\\", "/")).parent.as_posix()
+        if parent in ("", "."):
+            _fallback_get()
+            return
+
+        info_req = (
+            {"cmd": "peer_site_info", "ticket": ticket, "site": parent}
+            if ticket
+            else {"cmd": "site_info", "site": parent}
+        )
+
+        def _on_site_info(resp):
+            if seq != self._page_seq:
+                return
+            if resp.get("ok"):
+                site_root = str(resp.get("site_id") or parent)
+                page_rel = rel_path[len(site_root) + 1:] if rel_path.startswith(site_root + "/") else PurePosixPath(rel_path).name
+                token = register_site_session(site_root, ticket)
+                url = build_site_url(self.media_port, token, page_rel)
+                self.web_view.load(QUrl(url))
+                self.activate_tab.emit()
+                tag = "LOCAL" if not ticket else nav_host[:16]
+                self.log_message.emit(f"[SITE] {site_root}/{page_rel} ({tag})")
+            else:
+                _fallback_get()
+
+        run_daemon_async(self._workers, info_req, _on_site_info)
 
     def _render_content(self, path: str, content: str):
         if path.lower().endswith((".html", ".htm")):
