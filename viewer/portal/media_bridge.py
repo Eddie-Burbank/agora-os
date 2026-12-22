@@ -496,7 +496,7 @@ class AgoraMediaHandler(BaseHTTPRequestHandler):
                 self._send_json({
                     "ok": True,
                     "endpoint_id": st.get("endpoint_id", ""),
-                    "username": st.get("username", "citizen"),
+                    "username": st.get("username", "agora"),
                     "mail_address": st.get("mail_address", ""),
                     "is_local": not bool(sess["ticket"]),
                 })

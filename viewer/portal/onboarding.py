@@ -1415,8 +1415,8 @@ def _build_root_index_html(
     site_name: str = "",
     site_slug: str = "",
 ) -> str:
-    safe_user = html.escape(username or "citizen")
-    safe_addr = html.escape(mail_address or username or "citizen")
+    safe_user = html.escape(username or "agora")
+    safe_addr = html.escape(mail_address or username or "agora")
     t_name = html.escape(template_display_name(template_id))
     safe_target = html.escape(_mail_target(ticket, mail_address, username))
 
@@ -1594,8 +1594,8 @@ def apply_node_template(
     final_slug = ""
 
     if template_id == "universal":
-        safe_user = html.escape(username or "citizen")
-        safe_addr = html.escape(mail_address or username or "citizen")
+        safe_user = html.escape(username or "agora")
+        safe_addr = html.escape(mail_address or username or "agora")
         safe_target = html.escape(_mail_target(ticket, mail_address, username))
         _write_file(
             "about/index.html",

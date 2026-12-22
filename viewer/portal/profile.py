@@ -31,9 +31,9 @@ from portal.config import (
 def default_username() -> str:
     try:
         name = getpass.getuser().strip()
-        return name[:MAX_USERNAME_LEN] if name else "citizen"
+        return name[:MAX_USERNAME_LEN] if name else "agora"
     except Exception:
-        return "citizen"
+        return "agora"
 
 
 def load_profile() -> dict:

@@ -1032,12 +1032,12 @@ class AgoraPortal(QMainWindow):
             self.chat_tab.set_identity(self.my_endpoint_id, self.my_ticket)
 
             daemon_is_default = (
-                resp.get("username", "citizen") == "citizen"
+                resp.get("username", "agora") == "agora"
                 and not resp.get("bio")
                 and not resp.get("avatar_b64")
             )
             local_has_custom = (
-                self.profile.get("username", "citizen") != "citizen"
+                self.profile.get("username", "agora") != "agora"
                 or bool(self.profile.get("bio"))
                 or bool(get_avatar_path(self.profile))
             )
