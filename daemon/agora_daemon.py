@@ -16,6 +16,7 @@ sys.path.insert(0, str(REPO_ROOT))
 from indexer import agora_index  # noqa: E402
 from mail import agora_mail  # noqa: E402
 from chat import agora_chat  # noqa: E402
+from sites import agora_sites  # noqa: E402
 
 CHAT_MGR = agora_chat.ChatManager()
 
@@ -240,6 +241,14 @@ def _extract_remote_id(conn) -> str:
     return ""
 
 
+def _blocked_comms_ids() -> set[str]:
+    return {
+        b["endpoint_id"]
+        for b in agora_index.list_blocked()
+        if b.get("endpoint_id") and b.get("scope") in ("all", "comms")
+    }
+
+
 def process_local_request(
     req: dict,
     endpoint_id: str,
@@ -256,7 +265,7 @@ def process_local_request(
     if cmd == "profile":
         return {"ok": True, **build_profile_payload(endpoint_id, include_avatar=True)}
 
-    if is_remote and cmd in ("list", "get", "stat", "get_range", "manifest", "peer_search"):
+    if is_remote and cmd in ("list", "get", "stat", "get_range", "manifest", "peer_search", "site_info", "site_query", "site_submit", "site_delete", "site_flag"):
         if not prof["node_online"]:
             return {"ok": False, "error": "Node sharing is currently offline"}
 
@@ -360,6 +369,116 @@ def process_local_request(
             agora_index.update_peer_metadata(sender_id, ticket=sender_ticket, handle=sender_handle)
         return {"ok": True, "msg_id": envelope.get("msg_id")}
 
+    if cmd in ("site_info", "site_query", "site_submit", "site_delete", "site_flag"):
+        site_id = str(req.get("site", "") or req.get("site_id", ""))
+        requester_id = remote_id if is_remote else endpoint_id
+        is_owner = not is_remote
+        is_contact = bool(requester_id and agora_index.get_contact(requester_id))
+        if cmd == "site_info":
+            return agora_sites.get_site_info(PUBLIC_DIR, site_id, endpoint_id, requester_id, is_owner, is_contact)
+        if cmd == "site_query":
+            return agora_sites.query_collection(
+                PUBLIC_DIR,
+                site_id,
+                str(req.get("collection", "")),
+                requester_id=requester_id,
+                is_owner=is_owner,
+                is_contact=is_contact,
+                parent_id=str(req.get("parent_id", "")),
+                record_id=str(req.get("record_id", "")),
+                filters=req.get("filters"),
+                status=str(req.get("status", "")),
+                order=str(req.get("order", "")),
+                limit=int(req.get("limit", 100)),
+                offset=int(req.get("offset", 0)),
+                blocked_ids=_blocked_comms_ids(),
+                flagged_only=bool(req.get("flagged_only", False)),
+            )
+        if is_remote and remote_id and agora_index.get_block_scope(remote_id) in ("all", "comms"):
+            return {"ok": False, "error": "Comms blocked by host"}
+        if cmd == "site_submit":
+            envelope = req.get("envelope", {})
+            v_ticket = _verified_sender_ticket(str(envelope.get("author_ticket", "")), remote_id) if is_remote else ""
+            res = agora_sites.submit_record(
+                PUBLIC_DIR,
+                site_id,
+                endpoint_id,
+                envelope,
+                is_owner=is_owner,
+                is_contact=is_contact,
+                remote_id=remote_id if is_remote else "",
+                verified_ticket=v_ticket,
+            )
+            if res.get("ok") and res.get("notify_mailbox"):
+                rec = res["record"]
+                mb = res["notify_mailbox"]
+                site_name = res.get("site_name") or site_id
+                subj = f"[{site_name}] New {rec['collection']} submission ({rec['id'][:8]})"
+                body_lines = [
+                    f"Site:       {site_name} ({site_id})",
+                    f"Collection: {rec['collection']}",
+                    f"Record ID:  {rec['id']}",
+                    f"From:       {rec['author_handle'] or rec['author_id'][:12]} ({rec['author_id'][:16]}...)",
+                    "",
+                    json.dumps(rec["data"], indent=2),
+                ]
+                agora_mail.store_verified_notice(
+                    msg_id=f"site-{rec['id']}",
+                    sender_id=rec["author_id"],
+                    sender_pubkey=res.get("author_pubkey", ""),
+                    sender_ticket=rec["author_ticket"],
+                    sender_handle=rec["author_handle"],
+                    mailbox=mb,
+                    subject=subj,
+                    body="\n".join(body_lines),
+                    created_at=rec["created_at"],
+                )
+            return res
+        if cmd == "site_delete":
+            return agora_sites.delete_record(
+                PUBLIC_DIR,
+                site_id,
+                str(req.get("collection", "")),
+                str(req.get("record_id", "")),
+                requester_id=requester_id,
+                is_owner=is_owner,
+            )
+        if cmd == "site_flag":
+            rep_handle = str(req.get("reporter_handle", "")) if is_remote else prof["username"]
+            res = agora_sites.flag_record(
+                PUBLIC_DIR,
+                site_id,
+                str(req.get("collection", "")),
+                str(req.get("record_id", "")),
+                reporter_id=requester_id,
+                reporter_handle=rep_handle,
+                reason=str(req.get("reason", "")),
+                is_owner=is_owner,
+            )
+            if res.get("ok") and res.get("is_new") and res.get("flag_mailbox"):
+                site_name = res.get("site_name") or site_id
+                subj = f"[{site_name}] Flagged {res['collection']} ({res['record_id'][:8]})"
+                body_lines = [
+                    f"Site:       {site_name} ({site_id})",
+                    f"Collection: {res['collection']}",
+                    f"Record ID:  {res['record_id']}",
+                    f"Author:     {res['target_author_handle'] or res['target_author_id'][:12]} ({res['target_author_id'][:16]}...)",
+                    f"Flagged by: {rep_handle or requester_id[:12]} ({requester_id[:16]}...)",
+                    f"Reason:     {res['reason']}",
+                ]
+                agora_mail.store_verified_notice(
+                    msg_id=f"flag-{res['flag_id']}",
+                    sender_id=requester_id,
+                    sender_pubkey="",
+                    sender_ticket="",
+                    sender_handle=rep_handle,
+                    mailbox=res["flag_mailbox"],
+                    subject=subj,
+                    body="\n".join(body_lines),
+                    created_at=res["created_at"],
+                )
+            return res
+
     return {"ok": False, "error": f"Unknown peer command: {cmd}"}
 
 
@@ -424,7 +543,7 @@ async def _handle_peer_stream(
         try:
             recv = stream.recv()
             send = stream.send()
-            raw = await asyncio.wait_for(recv.read_to_end(65536), timeout=15.0)
+            raw = await asyncio.wait_for(recv.read_to_end(512 * 1024), timeout=15.0)
             req = json.loads(raw.decode("utf-8"))
             resp = process_local_request(req, endpoint_id, is_remote=True, remote_id=remote_id)
             await send.write_all(json.dumps(resp).encode("utf-8"))
@@ -991,6 +1110,168 @@ async def handle_unix_client(
                 resp = {"ok": True, "box": "outbox", "deleted": agora_mail.delete_outbox(msg_id)}
             else:
                 resp = {"ok": False, "error": f"Unknown mailbox store: {box}"}
+        elif cmd == "sites_list":
+            resp = {"ok": True, "sites": agora_sites.list_local_sites(PUBLIC_DIR)}
+        elif cmd in ("site_info", "site_query", "site_delete"):
+            resp = process_local_request(req, my_id, is_remote=False)
+        elif cmd == "site_submit":
+            prof = load_node_profile()
+            envelope = agora_sites.build_signed_submission(
+                KEY_PATH.read_bytes(),
+                author_id=my_id,
+                host_id=my_id,
+                site_id=str(req.get("site", "") or req.get("site_id", "")),
+                collection=str(req.get("collection", "")),
+                data=req.get("data", {}),
+                author_handle=prof["username"],
+                author_ticket=my_ticket,
+            )
+            resp = process_local_request(
+                {"cmd": "site_submit", "site": envelope["site_id"], "envelope": envelope},
+                my_id,
+                is_remote=False,
+            )
+        elif cmd == "site_moderate":
+            resp = agora_sites.moderate_record(
+                PUBLIC_DIR,
+                str(req.get("site", "") or req.get("site_id", "")),
+                str(req.get("collection", "")),
+                str(req.get("record_id", "")),
+                str(req.get("action", "")),
+                host_note=str(req.get("host_note", "")),
+                data_patch=req.get("data_patch"),
+            )
+        elif cmd == "site_flag":
+            resp = process_local_request(req, my_id, is_remote=False)
+        elif cmd == "peer_site_flag":
+            target_in = str(req.get("ticket") or req.get("to") or "").strip()
+            resolved = _resolve_chat_target(target_in)
+            if not resolved or not resolved.get("ticket") or not resolved.get("endpoint_id"):
+                resp = {"ok": False, "error": f"Unknown site host or invalid EndpointTicket: {target_in}"}
+            elif resolved["endpoint_id"] == my_id:
+                resp = process_local_request({**req, "cmd": "site_flag"}, my_id, is_remote=False)
+            elif agora_index.get_block_scope(resolved["endpoint_id"]) == "all":
+                resp = {"ok": False, "error": "Site host is blocked locally"}
+            else:
+                prof = load_node_profile()
+                resp = await query_peer(
+                    endpoint,
+                    resolved["ticket"],
+                    {
+                        "cmd": "site_flag",
+                        "site": str(req.get("site", "") or req.get("site_id", "")),
+                        "collection": str(req.get("collection", "")),
+                        "record_id": str(req.get("record_id", "")),
+                        "reason": str(req.get("reason", "")),
+                        "reporter_handle": prof["username"],
+                    },
+                )
+        elif cmd == "site_policy":
+            resp = agora_sites.update_site_policy(
+                PUBLIC_DIR,
+                str(req.get("site", "") or req.get("site_id", "")),
+                req.get("patch", {}),
+                my_id,
+            )
+        elif cmd == "site_flags":
+            resp = agora_sites.list_flags(
+                PUBLIC_DIR,
+                str(req.get("site", "") or req.get("site_id", "")),
+                collection=str(req.get("collection", "")),
+                status=str(req.get("status", "open")),
+            )
+        elif cmd == "site_mod_log":
+            resp = agora_sites.list_mod_log(
+                PUBLIC_DIR,
+                str(req.get("site", "") or req.get("site_id", "")),
+                limit=int(req.get("limit", 100)),
+            )
+        elif cmd == "site_block_author":
+            target_eid = str(req.get("endpoint_id", "")).strip()
+            if not target_eid or target_eid == my_id:
+                resp = {"ok": False, "error": "Invalid target endpoint_id"}
+            else:
+                scope = str(req.get("scope", "comms"))
+                reason = str(req.get("reason", "")).strip()[:200]
+                blocked_entry = agora_index.set_block(
+                    endpoint_id=target_eid,
+                    scope=scope,
+                    reason=reason,
+                    purge_index=(scope == "all"),
+                )
+                site_action = str(req.get("site_action", "hide_author")).strip().lower()
+                site_id = str(req.get("site", "") or req.get("site_id", "")).strip()
+                mod_res = None
+                if site_id and site_action in ("hide_author", "purge_author"):
+                    mod_res = agora_sites.moderate_record(
+                        PUBLIC_DIR, site_id, "", target_eid, site_action, host_note=reason
+                    )
+                resp = {"ok": True, "blocked": blocked_entry, "site_result": mod_res}
+        elif cmd in ("peer_site_info", "peer_site_query", "peer_site_submit", "peer_site_delete"):
+            target_in = str(req.get("ticket") or req.get("to") or "").strip()
+            resolved = _resolve_chat_target(target_in)
+            if not resolved or not resolved.get("ticket") or not resolved.get("endpoint_id"):
+                resp = {"ok": False, "error": f"Unknown site host or invalid EndpointTicket: {target_in}"}
+            elif resolved["endpoint_id"] == my_id:
+                local_cmd = cmd.replace("peer_", "", 1)
+                if local_cmd == "site_submit":
+                    prof = load_node_profile()
+                    envelope = agora_sites.build_signed_submission(
+                        KEY_PATH.read_bytes(),
+                        author_id=my_id,
+                        host_id=my_id,
+                        site_id=str(req.get("site", "") or req.get("site_id", "")),
+                        collection=str(req.get("collection", "")),
+                        data=req.get("data", {}),
+                        author_handle=prof["username"],
+                        author_ticket=my_ticket,
+                    )
+                    resp = process_local_request(
+                        {"cmd": "site_submit", "site": envelope["site_id"], "envelope": envelope},
+                        my_id,
+                        is_remote=False,
+                    )
+                else:
+                    resp = process_local_request({**req, "cmd": local_cmd}, my_id, is_remote=False)
+            elif agora_index.get_block_scope(resolved["endpoint_id"]) == "all":
+                resp = {"ok": False, "error": "Site host is blocked locally"}
+            else:
+                site_id = str(req.get("site", "") or req.get("site_id", ""))
+                if cmd == "peer_site_info":
+                    payload = {"cmd": "site_info", "site": site_id}
+                elif cmd == "peer_site_query":
+                    payload = {
+                        "cmd": "site_query",
+                        "site": site_id,
+                        "collection": str(req.get("collection", "")),
+                        "parent_id": str(req.get("parent_id", "")),
+                        "record_id": str(req.get("record_id", "")),
+                        "filters": req.get("filters"),
+                        "order": str(req.get("order", "")),
+                        "limit": int(req.get("limit", 100)),
+                        "offset": int(req.get("offset", 0)),
+                    }
+                elif cmd == "peer_site_delete":
+                    payload = {
+                        "cmd": "site_delete",
+                        "site": site_id,
+                        "collection": str(req.get("collection", "")),
+                        "record_id": str(req.get("record_id", "")),
+                    }
+                else:
+                    prof = load_node_profile()
+                    envelope = agora_sites.build_signed_submission(
+                        KEY_PATH.read_bytes(),
+                        author_id=my_id,
+                        host_id=resolved["endpoint_id"],
+                        site_id=site_id,
+                        collection=str(req.get("collection", "")),
+                        data=req.get("data", {}),
+                        author_handle=prof["username"],
+                        author_ticket=my_ticket,
+                    )
+                    payload = {"cmd": "site_submit", "site": envelope["site_id"], "envelope": envelope}
+                resp = await query_peer(endpoint, resolved["ticket"], payload)
         else:
             resp = {"ok": False, "error": f"Unknown command: {cmd}"}
         writer.write((json.dumps(resp) + "\n").encode("utf-8"))
@@ -1048,6 +1329,7 @@ async def chat_sync_loop(endpoint: iroh.Endpoint):
 async def main():
     agora_index.init_db()
     agora_mail.init_db()
+    agora_sites.init_storage()
     sk = load_or_create_key()
     prof = load_node_profile()
 
