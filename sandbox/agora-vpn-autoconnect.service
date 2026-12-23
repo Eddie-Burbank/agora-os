@@ -1,0 +1,12 @@
+[Unit]
+Description=Agora OS WireGuard VPN Auto-Connect (inside agora-ns)
+After=agora-cage.service agora-wifi-autoconnect.service
+Wants=agora-cage.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/agora-vpn autoconnect --json
+RemainAfterExit=no
+
+[Install]
+WantedBy=multi-user.target

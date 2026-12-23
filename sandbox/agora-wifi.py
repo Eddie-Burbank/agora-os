@@ -313,10 +313,20 @@ def _write_ns_resolv(nameservers: list[str]) -> None:
     _ensure_dirs()
     clean = [ip for ip in nameservers if _IPV4_RE.match(ip)]
     body = "".join(f"nameserver {ip}\n" for ip in clean)
+    # Keep DHCP DNS stash fresh for agora-vpn restore
+    try:
+        stash = Path("/run/agora/dhcp-resolv.conf")
+        stash.parent.mkdir(parents=True, exist_ok=True)
+        stash.write_text(body, encoding="utf-8")
+        os.chmod(stash, 0o644)
+    except Exception:
+        pass
+    # Never overwrite tunnel DNS while agora-vpn holds the lock
+    if Path("/run/agora/vpn-active").exists():
+        return
     # Write in-place so existing bind-mounted /etc/resolv.conf inodes inside agora-ns update live
     with NS_RESOLV_FILE.open("w", encoding="utf-8") as f:
         f.write(body)
-
 
 def _get_iw_link(iface: str) -> dict:
     info = {"connected": False, "ssid": "", "bssid": "", "freq_mhz": 0, "signal_dbm": None, "signal_pct": 0}

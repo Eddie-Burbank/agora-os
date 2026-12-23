@@ -3,13 +3,20 @@ _agora_ns="$(PATH="/usr/sbin:/sbin:/usr/bin:/bin:$PATH" ip netns identify "$$" 2
 if [ "$_agora_ns" = "agora-ns" ]; then
     case "${reason:-}" in
         BOUND|RENEW|REBIND|REBOOT|STATIC)
-            if [ -n "${new_domain_name_servers:-}" ] && [ -w /etc/netns/agora-ns/resolv.conf ]; then
+            if [ -n "${new_domain_name_servers:-}" ]; then
+                mkdir -p /run/agora
                 {
                     for _agora_dns in $new_domain_name_servers; do
                         printf 'nameserver %s\n' "$_agora_dns"
                     done
-                } > /etc/netns/agora-ns/resolv.conf
-                chmod 0644 /etc/netns/agora-ns/resolv.conf
+                } > /run/agora/dhcp-resolv.conf
+                chmod 0644 /run/agora/dhcp-resolv.conf
+
+                # Do not overwrite VPN tunnel DNS while agora-vpn is active
+                if [ ! -e /run/agora/vpn-active ] && [ -w /etc/netns/agora-ns/resolv.conf ]; then
+                    cat /run/agora/dhcp-resolv.conf > /etc/netns/agora-ns/resolv.conf
+                    chmod 0644 /etc/netns/agora-ns/resolv.conf
+                fi
             fi
             ;;
     esac
