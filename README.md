@@ -4,7 +4,9 @@
 
 Agora OS is a sovereign, privacy-focused, Debian-based Linux operating system designed around a simple premise: the internet should live on people's desks, not inside corporate data centers. Built on a lean Debian 13 (Trixie) base with the Cinnamon desktop, Agora OS pairs **strict multi-layer host-level network isolation** with a native, tracker-free, cryptographically authenticated peer-to-peer ecosystem—packaged so everyday users never have to touch raw Linux networking plumbing.
 
-> **Current Status:** **Pre-Beta (`v0.01-prebeta`) — AVAILABLE NOW FOR TESTING.** Core stack complete and verified across automated suites (**14/14** Site Moderation Overview tests, **7/7** Bare-Metal Wi-Fi & `mac80211_hwsim` radio-sweep tests, plus full Forum/Store/Image/Order smoke tests). A clean, wiped golden **`.ova`** virtual machine image is now available for dual-VM VirtualBox community testing, security auditing, and contributor feedback.
+> **Current Status:** > **Update — New Release Available (`v0.01.1-prebeta`):** **`v0.01.1-prebeta` is now the preferred image for testing** (superseding `v0.01-prebeta`). It shrinks the split `.ova` download from 4 parts (~7 GB) down to **2 parts**, and **spinning up two test VMs is no longer necessary** to try Agora OS—first boot now includes a pre-loaded `~/Agora/index.html` start page with tickets for two always-on community test nodes (a **Support node** hosting a forum and live chat room, and a **Media node** for streaming tests). *Security auditors:* please do not attack the shared test nodes—import the `.ova` twice and run adversarial tests strictly between your own isolated VM pair.
+>
+> **Current Status:** **Pre-Beta (`v0.01.1-prebeta`) — AVAILABLE NOW FOR TESTING.** Core stack complete and verified across automated suites (**14/14** Site Moderation Overview tests, **7/7** Bare-Metal Wi-Fi & `mac80211_hwsim` radio-sweep tests, plus full Forum/Store/Image/Order smoke tests). Community testing, security auditing, and contributor feedback are open—see the latest GitHub Release for the 2-part `.ova` download and `SHA256SUMS`.
 
 ---
 
