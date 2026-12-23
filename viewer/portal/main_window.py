@@ -37,6 +37,7 @@ from portal.mail_tab import MailTab
 from portal.media_bridge import MediaBridge, detect_external_player
 from portal.sites_mod_tab import SitesModTab
 from portal.wifi_dialog import WifiDialog
+from portal.vpn_dialog import VpnDialog, _VpnCmdWorker
 from portal.onboarding import (
     AGORA_ROOT,
     NodeTemplateDialog,
@@ -211,6 +212,9 @@ class AgoraPortal(QMainWindow):
         self._tray_act_mail = None
         self._tray_act_chat = None
         self._tray_act_mod = None
+        self._tray_act_vpn = None
+        self._vpn_status: dict = {}
+        self._vpn_poll_busy = False
         self._workers: list = []
         self.profile = load_profile()
         self.node_setup = load_node_setup()
@@ -231,6 +235,11 @@ class AgoraPortal(QMainWindow):
         self.mail_tab.refresh_mail()
         self.contacts_tab.refresh_all()
         self.sites_mod_tab.refresh_sites(silent=True)
+        self.refresh_vpn_status()
+        self._vpn_timer = QTimer(self)
+        self._vpn_timer.setInterval(15000)
+        self._vpn_timer.timeout.connect(self.refresh_vpn_status)
+        self._vpn_timer.start()
 
         if not start_hidden:
             QTimer.singleShot(450, self._maybe_show_welcome)
@@ -274,6 +283,8 @@ class AgoraPortal(QMainWindow):
 
         act_wifi = menu.addAction("Wi-Fi Networks...")
         act_wifi.triggered.connect(self.open_wifi_dialog)
+        self._tray_act_vpn = menu.addAction("VPN Tunnel...")
+        self._tray_act_vpn.triggered.connect(self.open_vpn_dialog)
 
         menu.addSeparator()
         act_quit = menu.addAction("Quit Agora Portal")
@@ -328,6 +339,15 @@ class AgoraPortal(QMainWindow):
             self._tray_act_mod.setText(
                 f"Moderation ({self._mod_attention})" if self._mod_attention > 0 else "Moderation"
             )
+        if self._tray_act_vpn is not None:
+            vst = str(self._vpn_status.get("state", "disconnected"))
+            if vst == "connected":
+                prof = self._vpn_status.get("active_profile") or "wg0"
+                self._tray_act_vpn.setText(f"VPN: {prof} (ON)")
+            elif vst == "killswitch_lockdown":
+                self._tray_act_vpn.setText("VPN: LOCKDOWN")
+            else:
+                self._tray_act_vpn.setText("VPN Tunnel... (OFF)")
 
     def _apply_skip_taskbar(self):
         if QApplication.platformName() == "xcb" and self.isVisible():
@@ -389,6 +409,8 @@ class AgoraPortal(QMainWindow):
         self._media_bridge.stop()
         self.chat_tab.stop_polling()
         self.sites_mod_tab.stop_polling()
+        if hasattr(self, "_vpn_timer"):
+            self._vpn_timer.stop()
 
     def quit_portal(self):
         self._really_quit = True
@@ -420,6 +442,8 @@ class AgoraPortal(QMainWindow):
         act_mod.triggered.connect(lambda: self._open_to_tab(self.sites_mod_tab))
         act_wifi = menu.addAction("Wi-Fi Networks...")
         act_wifi.triggered.connect(self.open_wifi_dialog)
+        act_vpn = menu.addAction("VPN Tunnel...")
+        act_vpn.triggered.connect(self.open_vpn_dialog)
         menu.addSeparator()
         act_open_dir = menu.addAction("Open ~/Agora Folder")
         act_open_dir.triggered.connect(self.open_agora_folder)
@@ -636,6 +660,20 @@ class AgoraPortal(QMainWindow):
         right_layout.addWidget(self.chk_node_online)
         right_layout.addWidget(self.chk_chat_online)
         right_layout.addWidget(self.presence_hint)
+        
+        lbl_vpn = QLabel("VPN TUNNEL")
+        lbl_vpn.setObjectName("sectionHeader")
+        right_layout.addWidget(lbl_vpn)
+
+        vpn_row = QHBoxLayout()
+        self.vpn_status_label = QLabel("VPN: Checking...")
+        self.vpn_status_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.vpn_status_label.setStyleSheet("color:#888888;font-size:11px;font-family:monospace;")
+        btn_vpn = QPushButton("VPN...")
+        btn_vpn.clicked.connect(self.open_vpn_dialog)
+        vpn_row.addWidget(self.vpn_status_label, 1)
+        vpn_row.addWidget(btn_vpn)
+        right_layout.addLayout(vpn_row)
 
         lbl_log = QLabel("ACTIVITY LOG")
         lbl_log.setObjectName("sectionHeader")
@@ -757,6 +795,50 @@ class AgoraPortal(QMainWindow):
         dlg = WifiDialog(self)
         dlg.log_message.connect(self.log)
         dlg.exec()
+        
+    def open_vpn_dialog(self):
+        dlg = VpnDialog(self)
+        dlg.log_message.connect(self.log)
+        dlg.status_changed.connect(self._apply_vpn_status)
+        dlg.exec()
+        self.refresh_vpn_status()
+
+    def refresh_vpn_status(self):
+        if self._vpn_poll_busy:
+            return
+        self._vpn_poll_busy = True
+        worker = _VpnCmdWorker(["status", "--json"], timeout=10)
+
+        def _on_done(resp: dict):
+            self._vpn_poll_busy = False
+            if worker in self._workers:
+                self._workers.remove(worker)
+            worker.wait(500)
+            if resp.get("ok"):
+                self._apply_vpn_status(resp)
+
+        worker.done.connect(_on_done)
+        self._workers.append(worker)
+        worker.start()
+
+    def _apply_vpn_status(self, resp: dict):
+        self._vpn_status = dict(resp)
+        st = str(resp.get("state", "disconnected"))
+        ks = bool(resp.get("kill_switch_armed"))
+        if st == "connected":
+            prof = resp.get("active_profile") or "wg0"
+            hs_ok = bool(resp.get("handshake_ok"))
+            ks_tag = "KS" if ks else "no KS"
+            color = "#35a854" if hs_ok else "#e5b567"
+            self.vpn_status_label.setText(f"ON: {prof} ({ks_tag})")
+            self.vpn_status_label.setStyleSheet(f"color:{color};font-size:11px;font-family:monospace;")
+        elif st == "killswitch_lockdown":
+            self.vpn_status_label.setText("LOCKDOWN (Kill Switch)")
+            self.vpn_status_label.setStyleSheet("color:#e5b567;font-size:11px;font-family:monospace;")
+        else:
+            self.vpn_status_label.setText("OFF (Clearnet)")
+            self.vpn_status_label.setStyleSheet("color:#888888;font-size:11px;font-family:monospace;")
+        self._update_tray_badge()
 
     def open_agora_folder(self):
         AGORA_ROOT.mkdir(parents=True, exist_ok=True)
