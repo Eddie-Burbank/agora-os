@@ -1,6 +1,6 @@
 # Agora OS — Threat Model & Security Audit Guide
 
-> **Status:** Pre-Beta (`v0.01-prebeta`) — **AVAILABLE FOR TESTING / NOT YET INDEPENDENTLY AUDITED.**
+> **Status:** Pre-Beta (`v0.01.2-prebeta`) — **AVAILABLE FOR TESTING / NOT YET INDEPENDENTLY AUDITED.**
 > This document defines Agora OS's security goals, trust boundaries, enforced mitigations, explicit non-goals, and concrete attack surfaces where we invite security researchers and auditors to try to break the system.
 
 ---
@@ -9,14 +9,15 @@
 
 Agora OS assumes two core truths:
 
-1. **Ordinary desktop software leaks by default.** Rather than trusting every app to behave, the OS isolates the entire desktop in a loopback-only root network namespace and routes all external traffic through a strictly confined namespace (`agora-ns`). Any deliberate clearnet access must pass through **`agora-connect`**, scoping network egress strictly to the single launched process.
+1. **Ordinary desktop software leaks by default.** Rather than trusting every app to behave, the OS isolates the entire desktop in a loopback-only root network namespace and routes all external traffic through a strictly confined namespace (`agora-ns`). Any deliberate clearnet access must pass through **`agora-connect`**, scoping network egress strictly to the single launched process (and through `wg0` whenever `agora-vpn` is active).
 2. **Peer-to-peer networks must treat every remote node as untrusted.** A remote peer may send malformed JSON, oversized payloads, spoofed handles, XSS/SVG scripts, path traversal strings, replayed signatures, or spam floods. Every boundary validates independently and fails closed.
 
 ### Assets We Protect
 | Asset | Location | Sensitivity |
 | :--- | :--- | :--- |
 | Node Ed25519 Private Key | `/var/lib/agora/node/secret.key` (`0600`) | **Critical** — Full node identity, mail/site signing key |
-| Saved Wi-Fi Profiles & PSKs | `/var/lib/agora/wifi/networks.json` (`0600`) | **High** — Network credentials |
+| Saved WireGuard Profiles & Keys | `/var/lib/agora/vpn/profiles/*.json` (`0600`) | **High** — VPN private/preshared keys & endpoint configs |
+| Saved Wi-Fi Profiles & PSKs | `/var/lib/agora/wifi/networks.json` (`0600`) | **High** — Wireless network credentials |
 | Private Mail Inbox/Outbox | `/var/lib/agora/mail/mail.db` | **High** — Signed dead-drops & customer orders |
 | Site SQLite Databases | `/var/lib/agora/sites/*.db` | **Medium–High** — Private `owner_or_author` orders, mod logs |
 | Host `/home` Files | `/home/<user>` (excluding `~/Agora`) | **High** — Completely invisible to `agora-daemon` |
@@ -29,11 +30,12 @@ Agora OS assumes two core truths:
 ```text
   [ Untrusted Internet / Remote QUIC Peers ]
                       │
-                      ▼  (Physical NIC / Wi-Fi wiphy inside agora-ns ONLY)
+                      ▼  (Physical NIC / Wi-Fi wiphy / optional wg0 inside agora-ns ONLY)
   ┌───────────────────────────────────────────────────────────┐
-  │  Boundary 1: agora-ns + inet agora_filter (nftables)      │
-  │  - Default-drop INPUT/FORWARD                             │
-  │  - Isolated /etc/netns/agora-ns/resolv.conf               │
+  │  Boundary 1: agora-ns + inet agora_filter                 │
+  │              + optional inet agora_vpn_killswitch         │
+  │  - Default-drop INPUT/FORWARD (+ output drop under VPN)   │
+  │  - Isolated /etc/netns/agora-ns/resolv.conf + VPN lock    │
   │  - Explicit egress via `agora-connect` (process-scoped)   │
   │                                                           │
   │  ┌─────────────────────────────────────────────────────┐  │
@@ -48,7 +50,7 @@ Agora OS assumes two core truths:
   │  Boundary 3: Root Desktop Namespace (inet agora_root_cage)│
   │  - Priority -10 default-drop INPUT/OUTPUT/FORWARD (lo ok) │
   │  - Offline-by-default desktop apps (VSCodium, GIMP, etc.) │
-  │  - Agora Portal (PyQt6 + QtWebEngine)                     │
+  │  - Agora Portal (PyQt6 + QtWebEngine, tray resident)      │
   │  ┌─────────────────────────────────────────────────────┐  │
   │  │ Boundary 4: Loopback MediaBridge (127.0.0.1:ephem)  │  │
   │  │ - Per-site random capability token                  │  │
@@ -66,7 +68,7 @@ Agora OS assumes two core truths:
 ## 3. Enforced Mitigations by Subsystem
 
 ### 3.1 Network Isolation, Hotplug Containment & `agora-connect`
-- **Root Loopback-Only Firewall (`inet agora_root_cage`):** Hooks `input`, `output`, `forward` at `priority -10` with `policy drop`, allowing only `lo`. Persists via `/etc/nftables.conf` include and `agora-root-lockdown.service` at `sysinit.target`.
+- **Root Loopback-Only Firewall (`inet agora_root_cage`):** Hooks `input`, `output`, and `forward` at `priority -10` with `policy drop`, allowing only `lo`. Persists via `/etc/nftables.conf` include and `agora-root-lockdown.service` at `sysinit.target`.
 - **Kernel Sysctls:** `ip_forward = 0`, `forwarding = 0`, `accept_ra = 0`, `autoconf = 0` in the root namespace.
 - **Pre-DHCP Cage Ordering:** `agora-ns.nft` loads *before* any primary interface moves into `agora-ns` or runs DHCP.
 - **Hotplug & `wiphy` Sweeping:** `99-agora-net-cage.rules` invokes `agora-sweep-nics.sh` on non-virtual `add` events. Wi-Fi radios move by `phy80211` (`iw phy <phy> set netns name agora-ns`) so sibling virtual interfaces cannot linger in root. Missing `agora-ns` or `iw` fails closed (`DOWN` in root).
@@ -112,8 +114,20 @@ Agora OS assumes two core truths:
 - Passphrases containing `\n`, `\r`, or `\x00` are rejected; WPA3 `sae_password` rejects quotes and backslashes.
 - Runtime configs in `/run/agora-wifi` and saved profiles in `/var/lib/agora/wifi/networks.json` are written with mode `0600` (`root:root`).
 - MAC randomization (`02:xx:xx:xx:xx:xx`) is enabled by default before association.
+- Stashes leased DNS servers to `/run/agora/dhcp-resolv.conf` and refuses to overwrite `/etc/netns/agora-ns/resolv.conf` while `/run/agora/vpn-active` is present.
 
-### 3.6 Moderation & Abuse Resistance
+### 3.6 Caged WireGuard VPN Helper (`/usr/local/sbin/agora-vpn`)
+- **Privilege Boundary:** Runs under `#!/usr/bin/python3 -I` with `shell=False` and a narrow sudoers rule (`%agora ALL=(root) NOPASSWD: /usr/local/sbin/agora-vpn`). Never opens user-supplied filesystem paths as root; unprivileged callers (`portal/vpn_dialog.py` or CLI) read `.conf` files and stream payloads exclusively over `stdin` (64 KiB cap, NUL-byte rejected).
+- **No `wg-quick` Shell Execution:** Parses WireGuard configs through a strict key allowlist (`[Interface]`: `PrivateKey`, `Address`, `DNS`, `MTU`; `[Peer]`: `PublicKey`, `PresharedKey`, `Endpoint`, `AllowedIPs`, `PersistentKeepalive`). Explicitly blocks `PreUp`, `PostUp`, `PreDown`, `PostDown`, `SaveConfig`, and `Table`.
+- **In-Memory Key Handoff:** Base64-validates 32-byte keys, stores imported profiles in `/var/lib/agora/vpn/profiles/<name>.json` (`0600 root:root`), and feeds WireGuard keys directly to `wg setconf wg0 /dev/stdin` with zero temporary key files on disk.
+- **Stackable Fail-Closed Kill Switch (`inet agora_vpn_killswitch`):**
+  - Atomically loaded via `nft -f -` inside `agora-ns` at `priority filter + 10` (`policy drop`) alongside `inet agora_filter`.
+  - Arms lockdown *before* tearing down or swapping profiles to eliminate leak windows during tunnel transitions.
+  - While connected, permits outbound traffic only on `lo`, DHCPv4 (`68 -> 67`), WireGuard outer UDP packets carrying `meta mark 0xca6e` to the exact resolved endpoint IP and port, and inner `wg0` traffic (blocking IPv6 on `wg0` via `disable_ipv6=1` and `meta nfproto ipv4` when the profile is IPv4-only).
+  - Supports explicit lockdown mode (`disconnect --keep-killswitch`) and fail-closed fallback on connect failure or missing uplink during boot auto-connect.
+- **DNS Leak Lock:** Snapshots current DHCP DNS to `/run/agora/dhcp-resolv.conf`, writes `/run/agora/vpn-active` *before* updating `/etc/netns/agora-ns/resolv.conf` in-place, and coordinates with both `/etc/dhcpcd.exit-hook` and `/usr/local/sbin/agora-wifi` so DHCP renewals or radio transitions cannot overwrite tunnel DNS.
+
+### 3.7 Moderation & Abuse Resistance
 - Per-collection rate limits (`rate_limit_sec`), `max_rows`, and `max_db_mb` storage quotas (bypassed only by host owner).
 - Flagging is authenticated, deduplicated (`UNIQUE(record_id, reporter_id)`), and rate-limited (`FLAG_RATE_LIMIT_SEC = 5`).
 - Live policy overrides (`owner_only`, `contacts_only`, `pre_moderated`, `hide_blocked`) persist in SQLite without touching `.agora-site.json`.
@@ -123,28 +137,27 @@ Agora OS assumes two core truths:
 
 ## 4. Explicit Non-Goals & Known Limitations (Pre-Beta)
 
-We prefer to be completely upfront about what Agora OS `v0.01-prebeta` does **not** yet solve:
+We prefer to be completely upfront about what Agora OS `v0.01.2-prebeta` does **not** solve:
 
-1. **Not an Anonymity Network (Unlike Tor/I2P):** `iroh` QUIC establishes direct peer-to-peer UDP connections where possible (or falls back to `n0` relays). Your IP address may be visible to peers you directly communicate with. Agora prioritizes **sovereignty, host isolation, and anti-surveillance** over multi-hop onion routing. During pre-beta VM testing, run a VPN on your host or router if you want to reduce IP exposure (see Section 4.1 for trade-offs and the planned `v1.0` BYO `agora-vpn` design).
+1. **Not an Anonymity Network (Unlike Tor/I2P):** `iroh` QUIC establishes direct peer-to-peer UDP connections where possible (or falls back to `n0` relays). Without a VPN, your IP address may be visible to peers you directly communicate with. Agora prioritizes **sovereignty, host isolation, and anti-surveillance** over multi-hop onion routing. Using the built-in BYO WireGuard manager (`agora-vpn`) or a host/router VPN reduces direct IP exposure, but still places network-level trust in the VPN exit (see Section 4.1).
 2. **Host-Anchored Uptime:** Forums and Webstores live on the host node's machine. If the host goes offline, visitors cannot post new threads or place orders until the host returns.
 3. **No End-to-End Payload Encryption at Rest on Host:** Mail and site databases are signed (Ed25519) and transferred over encrypted QUIC (TLS 1.3), but stored as plaintext SQLite on the host node. Full-disk encryption (LUKS) at install time is recommended.
 4. **General `agora-connect` Execution Privilege:** While `agora-connect firefox-esr` drops privileges to the desktop user inside `firejail`, arbitrary CLI invocations (`agora-connect <cmd>`) execute via `sudo ip netns exec agora-ns` and therefore carry the user's sudo trust boundary. Only invoke trusted binaries through `agora-connect`, and avoid running untrusted scripts directly under `agora-connect` without dropping privileges or sandboxing.
 5. **In-Memory Relay/Site Session Cap & CSP `'unsafe-inline'`:** To let single-file community templates work seamlessly offline, `media_bridge.py` allows `'unsafe-inline'` scripts inside `[SITE]` pages. A malicious `[SITE]` page served by an untrusted peer could execute JS *inside its own QWebEngine view*, though it is restricted to its own scoped capability token and cannot reach the open internet or other sites.
-6. **Root-Equivalent `agora-wifi` Sudoers Surface:** While hardened with `python3 -I` and strict input validation, any local privilege escalation bug inside `/usr/local/sbin/agora-wifi` would yield root. Auditing that script is a top priority.
+6. **Root-Equivalent Sudoers Helpers (`/usr/local/sbin/agora-wifi` & `/usr/local/sbin/agora-vpn`):** Both helpers are hardened with `python3 -I`, `shell=False`, and strict input/parser validation, but any local privilege escalation bug inside either script would yield root. Auditing both helpers is a top priority.
 7. **Hardware/VM Defaults:** The pre-beta `.ova` ships with documented test credentials (`agora:agora`, root `agora`) and a virtualized environment without full-disk encryption. Do **not** use the pre-beta test VM for high-risk real-world activity.
-8. **Unfinished Post-v0.01 Features:** BYO VPN manager (`agora-vpn`), Wine sandboxing, offline `llama.cpp` assistant, P2P Opus voice, opt-in Web-of-Trust advisory feeds, and the Android client are not yet implemented.
+8. **Unfinished Post-v0.01 Features:** Optional OpenVPN support, Wine sandboxing, offline `llama.cpp` assistant, P2P Opus voice, opt-in Web-of-Trust advisory feeds, reproducible `live-build` ISO, and the Android client are not yet implemented.
 
 ---
 
-### 4.1 Host/Router VPN Guidance & Planned `agora-vpn` Design (`v1.0`, Not Yet Implemented)
+### 4.1 Built-In Bring-Your-Own WireGuard VPN (`agora-vpn`) & Trust Trade-Offs
 
-- **Pre-Beta Mitigation (Now):** Users testing the `.ova` are advised to run a VPN on their **host OS or router**. Wrapping VM traffic hides your residential IP from direct QUIC peers, though it transfers network-level trust to the VPN provider, does not provide multi-hop anonymity, and can increase reliance on QUIC relays under symmetric NAT.
+- **What `agora-vpn` Protects Against:** Routes all `agora-ns` traffic (`agora-daemon` P2P QUIC and `agora-connect` clearnet sessions) through a user-supplied WireGuard tunnel with a fail-closed `nftables` kill switch (`inet agora_vpn_killswitch`) and DNS leak lock (`/run/agora/vpn-active`).
+- **Residual Limitations to Keep in Mind:**
+  - A VPN shifts network-level visibility to the VPN provider (or VPS host) and does not provide Tor/I2P multi-hop anonymity.
+  - Strict or symmetric NAT on some VPN providers can limit direct UDP hole-punching, causing `iroh` to rely more heavily on encrypted relays.
+  - If a profile specifies a **hostname** endpoint rather than a literal IP address, initial DNS resolution happens inside `agora-ns` prior to arming the tunnel table (and will fail while disconnected in lockdown mode unless an IP endpoint is used or lockdown is disarmed).
 - **Why Agora OS Will Not Ship a Central Developer-Run VPN VPS:** Funneling all users through a single maintainer-rented server would recreate the centralized middleman Agora aims to avoid—concentrating IP visibility, abuse/legal liability on one account, bandwidth bottlenecks, shared datacenter IP/CAPTCHA friction, and single-IP NAT contention that degrades `iroh` hole-punching. An opt-in self-hosted `iroh` relay is the safer future alternative for connectivity, because it only carries encrypted QUIC relay traffic rather than acting as a clearnet exit.
-- **Planned Bare-Metal `v1.0` Architecture (`agora-vpn`):** Because `NetworkManager` is disabled by design, bare-metal releases will target a bring-your-own-config helper mirroring `/usr/local/sbin/agora-wifi`:
-  - **Protocols & User Choices:** WireGuard first (`.conf` import), with optional OpenVPN (`.ovpn` + stdin-only credentials) later. Users can import a config from a trusted no-logs provider (e.g., Mullvad, IVPN, Proton) or self-host a private single-user WireGuard exit on their own ~$5/month VPS—keeping cost, liability, and trust decentralized.
-  - **Privilege Boundary:** Isolated `#!/usr/bin/python3 -I` helper (`shell=False`) executing exclusively inside `agora-ns`, with imported configs stored under `/var/lib/agora/vpn/` (`0700 root:root`; config files `0600`) and exposed via **Node → VPN...** in Agora Portal.
-  - **Kernel-Level Kill Switch (`agora-ns.nft`):** When VPN mode is active, `inet agora_filter` restricts outbound traffic on physical `en*`/`wl*` interfaces to encrypted UDP packets aimed at the configured VPN endpoint IP/port (plus DHCP and optional local LAN subnets), failing closed if the tunnel drops.
-  - **DNS Leak Guard (`/etc/dhcpcd.exit-hook`):** While connected, `/etc/netns/agora-ns/resolv.conf` points at the VPN's DNS servers, and `/etc/dhcpcd.exit-hook` skips overwriting `resolv.conf` whenever `/run/agora/vpn-active` exists so routine DHCP renewals cannot revert DNS to the ISP router.
 
 ---
 
@@ -153,11 +166,12 @@ We prefer to be completely upfront about what Agora OS `v0.01-prebeta` does **no
 If you are auditing Agora OS, these are the highest-value places to focus:
 
 1. **Namespace Escape / Leak Testing:** Attempt to generate *any* non-loopback packet from the root namespace, race `agora-cage.service` / `NetworkManager` / `ifupdown` during boot, or hotplug a USB Ethernet/Wi-Fi adapter and catch it leaking in root before `agora-sweep-nics.sh` moves it.
-2. **`agora-connect` & Firejail Sandbox Audit:** Audit `/usr/local/bin/agora-connect` argument parsing, environment variable forwarding (`DISPLAY`, `XAUTHORITY`, `GTK_THEME`), Firejail profile confinement for `firefox-esr`, and whether any child process or background helper launched via `agora-connect` persists unexpectedly inside `agora-ns`.
-3. **`/usr/local/sbin/agora-wifi` Audit:** Try to inject `wpa_supplicant` directives via crafted SSIDs, passphrases, or country codes; test `stdin` JSON edge cases; verify no credentials leak via `/proc`, journal logs, or temp files.
-4. **`media_bridge.py` Isolation:** Attempt to bypass `_resolve_site_asset_path()` to read `.agora-site.json`, `.agora-meta.json`, or files outside `site_root`; attempt to pivot a capability token from Peer A's site to Peer B or local moderation endpoints; test `agora://` link abuse.
-5. **`agora_sites.py` Signature, Replay & DoS Testing:** Attempt cross-site/cross-host signature replay, clock-skew abuse, atomic stock race conditions on `orders` → `products`, polyglot or malformed base64/magic-byte images, and SQLite quota/WAL exhaustion.
-6. **`agora_daemon.py` & `agora_chat.py` Fuzzing:** Fuzz peer stream JSON payloads (512 KB cap), `handle_peer_connection` concurrency limits, `remote_id` spoofing, and `mail_deliver` envelope verification.
+2. **`/usr/local/sbin/agora-vpn` & Kill-Switch Audit:** Attempt to bypass the `.conf` parser to inject shell hooks or `nftables` rules; test IPv6 leak paths on IPv4-only tunnels; try to leak packets during profile switches, DHCP lease renewals, Wi-Fi reconnects, or `wg0` interface teardown while `inet agora_vpn_killswitch` is armed; verify no private/preshared keys leak via `/proc`, logs, or temp files.
+3. **`agora-connect` & Firejail Sandbox Audit:** Audit `/usr/local/bin/agora-connect` argument parsing, environment variable forwarding (`DISPLAY`, `XAUTHORITY`, `GTK_THEME`), Firejail profile confinement for `firefox-esr`, and whether any child process or background helper launched via `agora-connect` persists unexpectedly inside `agora-ns`.
+4. **`/usr/local/sbin/agora-wifi` Audit:** Try to inject `wpa_supplicant` directives via crafted SSIDs, passphrases, or country codes; test `stdin` JSON edge cases; verify no credentials leak via `/proc`, journal logs, or temp files.
+5. **`media_bridge.py` Isolation:** Attempt to bypass `_resolve_site_asset_path()` to read `.agora-site.json`, `.agora-meta.json`, or files outside `site_root`; attempt to pivot a capability token from Peer A's site to Peer B or local moderation endpoints; test `agora://` link abuse.
+6. **`agora_sites.py` Signature, Replay & DoS Testing:** Attempt cross-site/cross-host signature replay, clock-skew abuse, atomic stock race conditions on `orders` → `products`, polyglot or malformed base64/magic-byte images, and SQLite quota/WAL exhaustion.
+7. **`agora_daemon.py` & `agora_chat.py` Fuzzing:** Fuzz peer stream JSON payloads (512 KB cap), `handle_peer_connection` concurrency limits, `remote_id` spoofing, and `mail_deliver` envelope verification.
 
 ---
 
