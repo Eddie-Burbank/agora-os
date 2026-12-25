@@ -70,30 +70,59 @@ def _make_dot_icon(color_hex: str = "#3b82f6", size: int = 10) -> QIcon:
     return QIcon(pm)
 
 
-def _make_portal_tray_icon(unread: bool = False, size: int = 32) -> QIcon:
-    pm = QPixmap(size, size)
-    pm.fill(Qt.GlobalColor.transparent)
-    painter = QPainter(pm)
-    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+PORTAL_LOGO_CANDIDATES = (
+    Path(__file__).resolve().parent.parent / "assets" / "agora-logo.png",
+    Path("/usr/share/icons/hicolor/256x256/apps/agora-portal.png"),
+)
 
-    # Dark brutalist square with green border and 'A' glyph
-    painter.setBrush(QColor("#111111"))
-    painter.setPen(QPen(QColor("#35a854"), 2))
-    painter.drawRoundedRect(2, 2, size - 4, size - 4, 5, 5)
 
-    font = QFont("monospace", int(size * 0.52), QFont.Weight.Bold)
-    painter.setFont(font)
-    painter.setPen(QColor("#35a854"))
-    painter.drawText(pm.rect(), Qt.AlignmentFlag.AlignCenter, "A")
+def _load_portal_logo_pixmap() -> QPixmap:
+    for p in PORTAL_LOGO_CANDIDATES:
+        if p.is_file():
+            pm = QPixmap(str(p))
+            if not pm.isNull():
+                return pm
+    return QPixmap()
 
-    if unread:
-        dot_sz = 10
-        painter.setBrush(QColor("#3b82f6"))
-        painter.setPen(QPen(QColor("#111111"), 1.5))
-        painter.drawEllipse(size - dot_sz - 1, 1, dot_sz, dot_sz)
 
-    painter.end()
-    return QIcon(pm)
+def _make_portal_tray_icon(unread: bool = False) -> QIcon:
+    base_pm = _load_portal_logo_pixmap()
+    icon = QIcon()
+
+    for size in (24, 32, 48, 64):
+        pm = QPixmap(size, size)
+        pm.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(pm)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+
+        if not base_pm.isNull():
+            scaled = base_pm.scaled(
+                size,
+                size,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+            painter.drawPixmap((size - scaled.width()) // 2, (size - scaled.height()) // 2, scaled)
+        else:
+            painter.setBrush(QColor("#111111"))
+            painter.setPen(QPen(QColor("#35a854"), 2))
+            painter.drawRoundedRect(2, 2, size - 4, size - 4, 5, 5)
+            font = QFont("monospace", int(size * 0.52), QFont.Weight.Bold)
+            painter.setFont(font)
+            painter.setPen(QColor("#35a854"))
+            painter.drawText(pm.rect(), Qt.AlignmentFlag.AlignCenter, "A")
+
+        if unread:
+            dot_sz = max(8, int(size * 0.30))
+            painter.setBrush(QColor("#3b82f6"))
+            painter.setPen(QPen(QColor("#111111"), 1.5))
+            painter.drawEllipse(size - dot_sz - 1, 1, dot_sz, dot_sz)
+
+        painter.end()
+        icon.addPixmap(pm)
+
+    return icon
 
 
 def _set_x11_skip_taskbar(win_id: int, skip_pager: bool = False) -> bool:
@@ -1227,6 +1256,7 @@ class AgoraPortal(QMainWindow):
                 self.browser_tab.set_local_files(set())
                 return
             self._raw_local_files = list(resp.get("files", []))
+            self.browser_tab.set_known_node_files(None, self._raw_local_files)
             self._populate_local_tree()
 
         run_daemon_async(self._workers, {"cmd": "list"}, _on_list)
@@ -1275,6 +1305,7 @@ class AgoraPortal(QMainWindow):
                 self.log(f"[ERR] Peer file tree ({label}) failed: {err}")
                 return
             self._raw_peer_files = list(resp.get("files", []))
+            self.browser_tab.set_known_node_files(ticket, self._raw_peer_files)
             self._populate_peer_tree()
             visible = sum(
                 1 for p in self._raw_peer_files if PurePosixPath(p).name not in HIDDEN_META_FILES
