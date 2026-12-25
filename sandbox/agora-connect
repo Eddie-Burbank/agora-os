@@ -6,12 +6,23 @@ NS_NAME="agora-ns"
 if [[ $# -eq 0 ]]; then
     echo "Usage: agora-connect <command> [args...]"
     echo "       agora-connect firefox-esr [--ephemeral] [--gui]"
+    echo "       agora-connect codium [args...]"
     exit 1
 fi
 
+resolve_target_user() {
+    if [[ -n "${SUDO_USER:-}" && "${SUDO_USER}" != "root" ]]; then
+        echo "$SUDO_USER"
+    elif [[ "$(id -u)" -ne 0 ]]; then
+        id -un
+    else
+        id -nu 1000
+    fi
+}
+
 if [[ "$1" == "firefox" || "$1" == "firefox-esr" ]]; then
     shift
-    TARGET_USER="${SUDO_USER:-$(id -nu 1000)}"
+    TARGET_USER="$(resolve_target_user)"
     TARGET_UID="$(id -u "$TARGET_USER")"
     TARGET_HOME="$(getent passwd "$TARGET_USER" | cut -d: -f6)"
     TARGET_DISPLAY="${DISPLAY:-:0}"
@@ -46,12 +57,43 @@ if [[ "$1" == "firefox" || "$1" == "firefox-esr" ]]; then
     fi
 
     exec sudo ip netns exec "$NS_NAME" \
-        sudo -u "$TARGET_USER" \
-        env DISPLAY="$TARGET_DISPLAY" \
+        runuser -u "$TARGET_USER" -- \
+        env -u SUDO_USER -u SUDO_UID -u SUDO_GID -u SUDO_COMMAND \
+            HOME="$TARGET_HOME" \
+            USER="$TARGET_USER" \
+            LOGNAME="$TARGET_USER" \
+            DISPLAY="$TARGET_DISPLAY" \
             XAUTHORITY="$TARGET_XAUTH" \
             XDG_RUNTIME_DIR="/run/user/$TARGET_UID" \
             GTK_THEME="${GTK_THEME:-Mint-Y-Dark}" \
         firejail --apparmor "$FIREJAIL_HOME_ARG" firefox-esr --no-remote "${EXTRA_ARGS[@]}"
+fi
+
+if [[ "$1" == "codium" || "$1" == "vscodium" ]]; then
+    shift
+    TARGET_USER="$(resolve_target_user)"
+    TARGET_UID="$(id -u "$TARGET_USER")"
+    TARGET_HOME="$(getent passwd "$TARGET_USER" | cut -d: -f6)"
+    TARGET_DISPLAY="${DISPLAY:-:0}"
+    TARGET_XAUTH="${XAUTHORITY:-$TARGET_HOME/.Xauthority}"
+    TARGET_DBUS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=/run/user/$TARGET_UID/bus}"
+
+    if pgrep -u "$TARGET_USER" -x codium >/dev/null 2>&1; then
+        echo "[agora-connect] Note: Close existing offline VSCodium windows first so this session runs inside $NS_NAME." >&2
+    fi
+
+    exec sudo ip netns exec "$NS_NAME" \
+        runuser -u "$TARGET_USER" -- \
+        env -u SUDO_USER -u SUDO_UID -u SUDO_GID -u SUDO_COMMAND \
+            HOME="$TARGET_HOME" \
+            USER="$TARGET_USER" \
+            LOGNAME="$TARGET_USER" \
+            DISPLAY="$TARGET_DISPLAY" \
+            XAUTHORITY="$TARGET_XAUTH" \
+            XDG_RUNTIME_DIR="/run/user/$TARGET_UID" \
+            DBUS_SESSION_BUS_ADDRESS="$TARGET_DBUS" \
+            GTK_THEME="${GTK_THEME:-Mint-Y-Dark}" \
+        codium "$@"
 fi
 
 exec sudo ip netns exec "$NS_NAME" "$@"
