@@ -37,8 +37,8 @@ fi
 
 if [ "$AUTO_YES" -ne 1 ]; then
     echo "WARNING: This will PERMANENTLY wipe node keys, Tor .onion keys, identity backups,"
-    echo "WireGuard/Wi-Fi profiles, published services, SQLite databases, Tor Browser bundle,"
-    echo "user caches, logs, swap, and free disk space on this VM."
+    echo "WireGuard/Wi-Fi profiles, published services, Agora-Store apps & sandboxes, SQLite DBs,"
+    echo "Tor Browser bundle, user caches, logs, swap, and free disk space on this VM."
     read -r -p "Type 'WIPE AGORA' to proceed: " confirm
     if [ "$confirm" != "WIPE AGORA" ]; then
         echo "Aborted."
@@ -46,14 +46,15 @@ if [ "$AUTO_YES" -ne 1 ]; then
     fi
 fi
 
-echo "[1/7] Stopping VPN, Portal, Tor Browser, agora-onion, and agora-daemon..."
+echo "[1/7] Stopping VPN, Portal, Store, sandboxes, Tor Browser, agora-onion, and agora-daemon..."
 if [ -x /usr/local/sbin/agora-vpn ]; then
     /usr/local/sbin/agora-vpn disconnect --json >/dev/null 2>&1 || true
 fi
 if [ -x /opt/agora/viewer/agora_portal.py ]; then
     su - "$AGORA_USER" -c '/opt/agora/viewer/agora_portal.py --quit' >/dev/null 2>&1 || true
 fi
-pkill -u "$AGORA_USER" -f 'agora_portal\.py|agora-tor-session|torbrowser/tbb' 2>/dev/null || true
+pkill -u "$AGORA_USER" -f 'agora_portal\.py|agora_store\.py|agora-tor-session|torbrowser/tbb' 2>/dev/null || true
+pkill -u "$AGORA_USER" -x bwrap 2>/dev/null || true
 sleep 0.5
 systemctl disable --now agora-onion.service 2>/dev/null || true
 systemctl disable --now nginx.service 2>/dev/null || true
@@ -73,10 +74,11 @@ rm -f /run/agora-services/*.sock 2>/dev/null || true
 find /var/lib/agora -maxdepth 2 \
     \( -name "*.db" -o -name "*.db-wal" -o -name "*.db-shm" -o -name "*.sqlite*" \) -delete
 
-echo "[3/7] Scrubbing ${AGORA_HOME} user state, backups, browser profiles, Tor bundle, caches, and stray .conf files..."
+echo "[3/7] Scrubbing ${AGORA_HOME} user state, sandboxes, backups, browser profiles, Tor bundle, caches, and stray .conf files..."
 rm -rf \
     "${AGORA_HOME}/.config/agora" \
     "${AGORA_HOME}/.local/share/agora" \
+    "${AGORA_HOME}/.agora-sandboxes" \
     "${AGORA_HOME}/.local/share/torbrowser" \
     "${AGORA_HOME}/.config/torbrowser" \
     "${AGORA_HOME}/Tor Browser" \
@@ -93,7 +95,45 @@ find "${AGORA_HOME}" -maxdepth 2 -type f \
     \( -name 'agora-backup-*' -o -name 'agora-identity-*' -o -name '*.agora-backup*' -o -name '*.agbak' \) \
     -delete 2>/dev/null || true
 
-echo "[4/7] Resetting machine-id, DHCP DUIDs, SSH host keys, apt caches, temp dirs, and logs..."
+echo "[4/7] Purging Agora-Store apps, resetting machine-id, DHCP DUIDs, SSH host keys, apt caches, temp dirs, and logs..."
+if [ -d /usr/local/share/applications ]; then
+    while IFS= read -r desktop_file; do
+        [ -n "$desktop_file" ] && rm -f "$desktop_file"
+    done < <(grep -rl 'X-Agora-Store-Managed=true' /usr/local/share/applications 2>/dev/null || true)
+    update-desktop-database /usr/local/share/applications 2>/dev/null || true
+fi
+
+if [ -f /opt/agora/store/catalog.json ]; then
+    mapfile -t STORE_PKGS < <(python3 - <<'PY'
+import json, subprocess
+from pathlib import Path
+
+try:
+    data = json.loads(Path("/opt/agora/store/catalog.json").read_text(encoding="utf-8"))
+except Exception:
+    raise SystemExit(0)
+
+pkgs = []
+for app in (data.get("apps") or {}).values():
+    for pkg in app.get("apt_packages") or []:
+        if isinstance(pkg, str) and pkg not in pkgs:
+            pkgs.append(pkg)
+
+for pkg in pkgs:
+    res = subprocess.run(
+        ["/usr/bin/dpkg-query", "-W", "-f=${db:Status-Status}\n", pkg],
+        capture_output=True, text=True, check=False,
+    )
+    if res.returncode == 0 and res.stdout.strip() == "installed":
+        print(pkg)
+PY
+    )
+    if [ "${#STORE_PKGS[@]}" -gt 0 ]; then
+        echo "  Purging Store packages: ${STORE_PKGS[*]}"
+        DEBIAN_FRONTEND=noninteractive apt-get purge -y -- "${STORE_PKGS[@]}" >/dev/null 2>&1 || true
+    fi
+fi
+
 truncate -s 0 /etc/machine-id
 rm -f /var/lib/dbus/machine-id
 ln -sf /etc/machine-id /var/lib/dbus/machine-id
@@ -102,7 +142,7 @@ rm -rf /var/lib/dhcpcd/* /etc/dhcpcd.duid /var/lib/dhcp/*
 rm -f /etc/ssh/ssh_host_*
 truncate -s 0 /etc/netns/agora-ns/resolv.conf 2>/dev/null || true
 
-apt-get autoremove --purge -y >/dev/null 2>&1 || true
+DEBIAN_FRONTEND=noninteractive apt-get autoremove --purge -y >/dev/null 2>&1 || true
 apt-get clean
 rm -rf /var/lib/apt/lists/*
 
