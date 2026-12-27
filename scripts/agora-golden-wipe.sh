@@ -37,7 +37,7 @@ fi
 
 if [ "$AUTO_YES" -ne 1 ]; then
     echo "WARNING: This will PERMANENTLY wipe node keys, WireGuard/Wi-Fi profiles,"
-    echo "SQLite databases, user caches, logs, swap, and free disk space on this VM."
+    echo "published services, SQLite databases, Tor Browser bundle, user caches, logs, swap, and free disk space on this VM."
     read -r -p "Type 'WIPE AGORA' to proceed: " confirm
     if [ "$confirm" != "WIPE AGORA" ]; then
         echo "Aborted."
@@ -45,28 +45,35 @@ if [ "$AUTO_YES" -ne 1 ]; then
     fi
 fi
 
-echo "[1/7] Stopping VPN, Portal, and agora-daemon..."
+echo "[1/7] Stopping VPN, Portal, Tor Browser, and agora-daemon..."
 if [ -x /usr/local/sbin/agora-vpn ]; then
     /usr/local/sbin/agora-vpn disconnect --json >/dev/null 2>&1 || true
 fi
 if [ -x /opt/agora/viewer/agora_portal.py ]; then
     su - "$AGORA_USER" -c '/opt/agora/viewer/agora_portal.py --quit' >/dev/null 2>&1 || true
 fi
+pkill -u "$AGORA_USER" -f 'agora-tor-session|torbrowser/tbb' 2>/dev/null || true
+sleep 0.5
 systemctl stop agora-daemon.service 2>/dev/null || true
 
-echo "[2/7] Scrubbing WireGuard profiles, Wi-Fi credentials, node keys, and SQLite DBs..."
+echo "[2/7] Scrubbing WireGuard profiles, Wi-Fi credentials, node keys, services, and SQLite DBs..."
 rm -rf /var/lib/agora/vpn/profiles/* /var/lib/agora/vpn/state.json
-rm -f /run/agora/vpn-active /run/agora/dhcp-resolv.conf
+rm -f /run/agora/vpn-active /run/agora/dhcp-resolv.conf /run/agora/svc-bridge.sock
 rm -rf /var/lib/agora/wifi/networks.json /run/agora-wifi/*
 rm -rf /var/lib/agora/node/*
 rm -rf /var/lib/agora/sites/* 2>/dev/null || true
+rm -rf /var/lib/agora/services/* 2>/dev/null || true
+rm -f /run/agora-services/*.sock 2>/dev/null || true
 find /var/lib/agora -maxdepth 2 \
     \( -name "*.db" -o -name "*.db-wal" -o -name "*.db-shm" -o -name "*.sqlite*" \) -delete
 
-echo "[3/7] Scrubbing ${AGORA_HOME} user state, browser profiles, caches, and stray .conf files..."
+echo "[3/7] Scrubbing ${AGORA_HOME} user state, browser profiles, Tor bundle, caches, and stray .conf files..."
 rm -rf \
     "${AGORA_HOME}/.config/agora" \
     "${AGORA_HOME}/.local/share/agora" \
+    "${AGORA_HOME}/.local/share/torbrowser" \
+    "${AGORA_HOME}/.config/torbrowser" \
+    "${AGORA_HOME}/Tor Browser" \
     "${AGORA_HOME}/.cache/"* \
     "${AGORA_HOME}/.mozilla" \
     "${AGORA_HOME}/.librewolf" \
