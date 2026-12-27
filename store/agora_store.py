@@ -418,7 +418,7 @@ class AgoraStoreWindow(QMainWindow):
         # Category strip + summary count
         cat_row = QHBoxLayout()
         cat_row.setSpacing(6)
-        for cat in ("All", "Installed", "Security", "Media", "Network", "Services"):
+        for cat in ("All", "Installed", "Security", "Creative", "Media", "Network", "Dev & Audit", "Services"):
             btn = QPushButton(cat)
             btn.setObjectName("categoryTab")
             btn.setProperty("active", "true" if cat == self._active_category else "false")

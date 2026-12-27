@@ -6,10 +6,198 @@
       "summary": "Offline cross-platform password manager with hardware key and TOTP support.",
       "category": "Security",
       "type": "desktop",
-      "apt_packages": ["keepassxc"],
-      "exec": ["/usr/bin/keepassxc"],
-      "desktop_files": ["org.keepassxc.KeePassXC.desktop"],
+      "apt_packages": [
+        "keepassxc"
+      ],
+      "exec": [
+        "/usr/bin/keepassxc"
+      ],
+      "desktop_files": [
+        "org.keepassxc.KeePassXC.desktop"
+      ],
       "icon": "keepassxc",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "metadata-cleaner": {
+      "name": "Metadata Cleaner",
+      "summary": "Strip EXIF, GPS, and embedded metadata from files before sharing on your node.",
+      "category": "Security",
+      "type": "desktop",
+      "apt_packages": [
+        "metadata-cleaner"
+      ],
+      "exec": [
+        "/usr/bin/metadata-cleaner"
+      ],
+      "desktop_files": [
+        "fr.romainvigier.MetadataCleaner.desktop"
+      ],
+      "icon": "fr.romainvigier.MetadataCleaner",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "gpa": {
+      "name": "GNU Privacy Assistant",
+      "summary": "Lightweight offline OpenPGP key manager, file signer, and encryption tool.",
+      "category": "Security",
+      "type": "desktop",
+      "apt_packages": [
+        "gpa"
+      ],
+      "exec": [
+        "/usr/bin/gpa"
+      ],
+      "desktop_files": [
+        "gpa.desktop"
+      ],
+      "icon": "gpa",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "gimp": {
+      "name": "GIMP",
+      "summary": "Offline raster image editor for artwork, photography, and node graphics.",
+      "category": "Creative",
+      "type": "desktop",
+      "apt_packages": [
+        "gimp"
+      ],
+      "exec": [
+        "/usr/bin/gimp"
+      ],
+      "desktop_files": [
+        "gimp.desktop"
+      ],
+      "icon": "gimp",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": true
+    },
+    "inkscape": {
+      "name": "Inkscape",
+      "summary": "Offline vector graphics editor for SVG icons, illustrations, and print layouts.",
+      "category": "Creative",
+      "type": "desktop",
+      "apt_packages": [
+        "inkscape"
+      ],
+      "exec": [
+        "/usr/bin/inkscape"
+      ],
+      "desktop_files": [
+        "org.inkscape.Inkscape.desktop"
+      ],
+      "icon": "org.inkscape.Inkscape",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": true
+    },
+    "audacity": {
+      "name": "Audacity",
+      "summary": "Offline multi-track audio recorder and editor for podcasts and sound design.",
+      "category": "Creative",
+      "type": "desktop",
+      "apt_packages": [
+        "audacity"
+      ],
+      "exec": [
+        "/usr/bin/audacity"
+      ],
+      "desktop_files": [
+        "audacity.desktop"
+      ],
+      "icon": "audacity",
+      "net_mode": "none",
+      "gui": true,
+      "audio": true,
+      "gpu": false
+    },
+    "kdenlive": {
+      "name": "Kdenlive",
+      "summary": "Offline non-linear video editor for producing media to host on your node.",
+      "category": "Creative",
+      "type": "desktop",
+      "apt_packages": [
+        "kdenlive"
+      ],
+      "exec": [
+        "/usr/bin/kdenlive"
+      ],
+      "desktop_files": [
+        "org.kde.kdenlive.desktop"
+      ],
+      "icon": "kdenlive",
+      "net_mode": "none",
+      "gui": true,
+      "audio": true,
+      "gpu": true
+    },
+    "obs-studio": {
+      "name": "OBS Studio",
+      "summary": "Offline screen recorder and video capture tool (network disabled by sandbox).",
+      "category": "Creative",
+      "type": "desktop",
+      "apt_packages": [
+        "obs-studio"
+      ],
+      "exec": [
+        "/usr/bin/obs"
+      ],
+      "desktop_files": [
+        "com.obsproject.Studio.desktop"
+      ],
+      "icon": "com.obsproject.Studio",
+      "net_mode": "none",
+      "gui": true,
+      "audio": true,
+      "gpu": true
+    },
+    "zim": {
+      "name": "Zim Desktop Wiki",
+      "summary": "Offline personal wiki and structured Markdown/HTML note exporter.",
+      "category": "Creative",
+      "type": "desktop",
+      "apt_packages": [
+        "zim"
+      ],
+      "exec": [
+        "/usr/bin/zim"
+      ],
+      "desktop_files": [
+        "org.zim_wiki.Zim.desktop"
+      ],
+      "icon": "zim",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "libreoffice": {
+      "name": "LibreOffice",
+      "summary": "Offline office suite for writing documents, spreadsheets, and exporting PDFs.",
+      "category": "Creative",
+      "type": "desktop",
+      "apt_packages": [
+        "libreoffice"
+      ],
+      "exec": [
+        "/usr/bin/libreoffice"
+      ],
+      "desktop_files": [
+        "libreoffice-startcenter.desktop",
+        "libreoffice-writer.desktop",
+        "libreoffice-calc.desktop"
+      ],
+      "icon": "libreoffice-startcenter",
       "net_mode": "none",
       "gui": true,
       "audio": false,
@@ -20,23 +208,96 @@
       "summary": "Offline audio and video player isolated from host files and networking.",
       "category": "Media",
       "type": "desktop",
-      "apt_packages": ["vlc"],
-      "exec": ["/usr/bin/vlc"],
-      "desktop_files": ["vlc.desktop"],
+      "apt_packages": [
+        "vlc"
+      ],
+      "exec": [
+        "/usr/bin/vlc"
+      ],
+      "desktop_files": [
+        "vlc.desktop"
+      ],
       "icon": "vlc",
       "net_mode": "none",
       "gui": true,
       "audio": true,
       "gpu": true
     },
+    "mpv": {
+      "name": "mpv",
+      "summary": "Minimalist, fast offline media player with hardware-accelerated decoding.",
+      "category": "Media",
+      "type": "desktop",
+      "apt_packages": [
+        "mpv"
+      ],
+      "exec": [
+        "/usr/bin/mpv",
+        "--player-operation-mode=pseudo-gui"
+      ],
+      "desktop_files": [
+        "mpv.desktop"
+      ],
+      "icon": "mpv",
+      "net_mode": "none",
+      "gui": true,
+      "audio": true,
+      "gpu": true
+    },
+    "calibre": {
+      "name": "Calibre",
+      "summary": "Offline e-book library manager, reader, and EPUB/PDF converter.",
+      "category": "Media",
+      "type": "desktop",
+      "apt_packages": [
+        "calibre"
+      ],
+      "exec": [
+        "/usr/bin/calibre"
+      ],
+      "desktop_files": [
+        "calibre-gui.desktop"
+      ],
+      "icon": "calibre-gui",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "evince": {
+      "name": "Evince",
+      "summary": "Lightweight offline PDF, PostScript, and DjVu document viewer.",
+      "category": "Media",
+      "type": "desktop",
+      "apt_packages": [
+        "evince"
+      ],
+      "exec": [
+        "/usr/bin/evince"
+      ],
+      "desktop_files": [
+        "org.gnome.Evince.desktop"
+      ],
+      "icon": "org.gnome.Evince",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
     "qbittorrent": {
       "name": "qBittorrent",
       "summary": "BitTorrent client sandboxed in bubblewrap and routed strictly through agora-ns.",
       "category": "Network",
       "type": "desktop",
-      "apt_packages": ["qbittorrent"],
-      "exec": ["/usr/bin/qbittorrent"],
-      "desktop_files": ["org.qbittorrent.qBittorrent.desktop"],
+      "apt_packages": [
+        "qbittorrent"
+      ],
+      "exec": [
+        "/usr/bin/qbittorrent"
+      ],
+      "desktop_files": [
+        "org.qbittorrent.qBittorrent.desktop"
+      ],
       "icon": "qbittorrent",
       "net_mode": "agora-ns",
       "gui": true,
@@ -48,11 +309,2668 @@
       "summary": "Lightweight RSS and Atom feed reader routed strictly through agora-ns.",
       "category": "Network",
       "type": "desktop",
-      "apt_packages": ["liferea"],
-      "exec": ["/usr/bin/liferea"],
-      "desktop_files": ["net.sourceforge.liferea.desktop"],
+      "apt_packages": [
+        "liferea"
+      ],
+      "exec": [
+        "/usr/bin/liferea"
+      ],
+      "desktop_files": [
+        "net.sourceforge.liferea.desktop"
+      ],
       "icon": "net.sourceforge.liferea",
       "net_mode": "agora-ns",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "onionshare": {
+      "name": "OnionShare",
+      "summary": "Anonymous P2P file sharing, dropboxes, and chat over Tor inside agora-ns.",
+      "category": "Network",
+      "type": "desktop",
+      "apt_packages": [
+        "onionshare"
+      ],
+      "exec": [
+        "/usr/bin/onionshare"
+      ],
+      "desktop_files": [
+        "org.onionshare.OnionShare.desktop"
+      ],
+      "icon": "org.onionshare.OnionShare",
+      "net_mode": "agora-ns",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "dino-im": {
+      "name": "Dino",
+      "summary": "Modern XMPP chat client with OMEMO end-to-end encryption routed via agora-ns.",
+      "category": "Network",
+      "type": "desktop",
+      "apt_packages": [
+        "dino-im"
+      ],
+      "exec": [
+        "/usr/bin/dino-im"
+      ],
+      "desktop_files": [
+        "im.dino.Dino.desktop"
+      ],
+      "icon": "im.dino.Dino",
+      "net_mode": "agora-ns",
+      "gui": true,
+      "audio": true,
+      "gpu": false
+    },
+    "thunderbird": {
+      "name": "Thunderbird",
+      "summary": "Clearnet email, RSS, and OpenPGP client sandboxed and routed via agora-ns.",
+      "category": "Network",
+      "type": "desktop",
+      "apt_packages": [
+        "thunderbird"
+      ],
+      "exec": [
+        "/usr/bin/thunderbird"
+      ],
+      "desktop_files": [
+        "thunderbird.desktop"
+      ],
+      "icon": "thunderbird",
+      "net_mode": "agora-ns",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "geany": {
+      "name": "Geany",
+      "summary": "Fast, lightweight offline code editor and IDE for building local sites and scripts.",
+      "category": "Dev & Audit",
+      "type": "desktop",
+      "apt_packages": [
+        "geany"
+      ],
+      "exec": [
+        "/usr/bin/geany"
+      ],
+      "desktop_files": [
+        "geany.desktop"
+      ],
+      "icon": "geany",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "meld": {
+      "name": "Meld",
+      "summary": "Offline visual diff and merge tool for auditing configs and code changes.",
+      "category": "Dev & Audit",
+      "type": "desktop",
+      "apt_packages": [
+        "meld"
+      ],
+      "exec": [
+        "/usr/bin/meld"
+      ],
+      "desktop_files": [
+        "org.gnome.Meld.desktop"
+      ],
+      "icon": "org.gnome.Meld",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "sqlitebrowser": {
+      "name": "DB Browser for SQLite",
+      "summary": "Offline SQLite inspector for auditing Agora FTS5 indexes, mail, and site databases.",
+      "category": "Dev & Audit",
+      "type": "desktop",
+      "apt_packages": [
+        "sqlitebrowser"
+      ],
+      "exec": [
+        "/usr/bin/sqlitebrowser"
+      ],
+      "desktop_files": [
+        "sqlitebrowser.desktop"
+      ],
+      "icon": "sqlitebrowser",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "ghex": {
+      "name": "GHex",
+      "summary": "Offline hexadecimal editor for inspecting binaries, headers, and raw files.",
+      "category": "Dev & Audit",
+      "type": "desktop",
+      "apt_packages": [
+        "ghex"
+      ],
+      "exec": [
+        "/usr/bin/ghex"
+      ],
+      "desktop_files": [
+        "org.gnome.GHex.desktop"
+      ],
+      "icon": "org.gnome.GHex",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "wireshark": {
+      "name": "Wireshark (Offline)",
+      "summary": "Offline packet capture (.pcap) analyzer sandboxed without live capture privileges.",
+      "category": "Dev & Audit",
+      "type": "desktop",
+      "apt_packages": [
+        "wireshark"
+      ],
+      "exec": [
+        "/usr/bin/wireshark"
+      ],
+      "desktop_files": [
+        "org.wireshark.Wireshark.desktop"
+      ],
+      "icon": "org.wireshark.Wireshark",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "gtkhash": {
+      "name": "GtkHash",
+      "summary": "Offline cryptographic hash and checksum verifier (SHA256, SHA512, BLAKE2).",
+      "category": "Security",
+      "type": "desktop",
+      "apt_packages": [
+        "gtkhash"
+      ],
+      "exec": [
+        "/usr/bin/gtkhash"
+      ],
+      "desktop_files": [
+        "org.gtkhash.gtkhash.desktop"
+      ],
+      "icon": "org.gtkhash.gtkhash",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "kleopatra": {
+      "name": "Kleopatra",
+      "summary": "Offline OpenPGP and X.509 certificate manager for signing and encryption.",
+      "category": "Security",
+      "type": "desktop",
+      "apt_packages": [
+        "kleopatra"
+      ],
+      "exec": [
+        "/usr/bin/kleopatra"
+      ],
+      "desktop_files": [
+        "org.kde.kleopatra.desktop"
+      ],
+      "icon": "kleopatra",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "qtpass": {
+      "name": "QtPass",
+      "summary": "Offline GUI frontend for the standard Unix password manager (pass).",
+      "category": "Security",
+      "type": "desktop",
+      "apt_packages": [
+        "qtpass"
+      ],
+      "exec": [
+        "/usr/bin/qtpass"
+      ],
+      "desktop_files": [
+        "qtpass.desktop"
+      ],
+      "icon": "qtpass-icon",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "krita": {
+      "name": "Krita",
+      "summary": "Offline digital painting, illustration, and concept art studio.",
+      "category": "Creative",
+      "type": "desktop",
+      "apt_packages": [
+        "krita"
+      ],
+      "exec": [
+        "/usr/bin/krita"
+      ],
+      "desktop_files": [
+        "org.kde.krita.desktop"
+      ],
+      "icon": "krita",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": true
+    },
+    "blender": {
+      "name": "Blender",
+      "summary": "Offline 3D modeling, sculpting, animation, and video compositing suite.",
+      "category": "Creative",
+      "type": "desktop",
+      "apt_packages": [
+        "blender"
+      ],
+      "exec": [
+        "/usr/bin/blender"
+      ],
+      "desktop_files": [
+        "blender.desktop"
+      ],
+      "icon": "blender",
+      "net_mode": "none",
+      "gui": true,
+      "audio": true,
+      "gpu": true
+    },
+    "darktable": {
+      "name": "darktable",
+      "summary": "Offline non-destructive RAW photography workflow and virtual darkroom.",
+      "category": "Creative",
+      "type": "desktop",
+      "apt_packages": [
+        "darktable"
+      ],
+      "exec": [
+        "/usr/bin/darktable"
+      ],
+      "desktop_files": [
+        "org.darktable.darktable.desktop"
+      ],
+      "icon": "darktable",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": true
+    },
+    "scribus": {
+      "name": "Scribus",
+      "summary": "Offline desktop publishing for zines, flyers, books, and print-ready PDFs.",
+      "category": "Creative",
+      "type": "desktop",
+      "apt_packages": [
+        "scribus"
+      ],
+      "exec": [
+        "/usr/bin/scribus"
+      ],
+      "desktop_files": [
+        "scribus.desktop"
+      ],
+      "icon": "scribus",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "shotcut": {
+      "name": "Shotcut",
+      "summary": "Offline, lightweight non-linear video editor with broad format support.",
+      "category": "Creative",
+      "type": "desktop",
+      "apt_packages": [
+        "shotcut"
+      ],
+      "exec": [
+        "/usr/bin/shotcut"
+      ],
+      "desktop_files": [
+        "org.shotcut.Shotcut.desktop"
+      ],
+      "icon": "org.shotcut.Shotcut",
+      "net_mode": "none",
+      "gui": true,
+      "audio": true,
+      "gpu": true
+    },
+    "handbrake": {
+      "name": "HandBrake",
+      "summary": "Offline video transcoder for compressing media before sharing on your node.",
+      "category": "Creative",
+      "type": "desktop",
+      "apt_packages": [
+        "handbrake"
+      ],
+      "exec": [
+        "/usr/bin/ghb"
+      ],
+      "desktop_files": [
+        "fr.handbrake.ghb.desktop"
+      ],
+      "icon": "fr.handbrake.ghb",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": true
+    },
+    "lmms": {
+      "name": "LMMS",
+      "summary": "Offline music production studio for synthesizers, samples, and beats.",
+      "category": "Creative",
+      "type": "desktop",
+      "apt_packages": [
+        "lmms"
+      ],
+      "exec": [
+        "/usr/bin/lmms"
+      ],
+      "desktop_files": [
+        "lmms.desktop"
+      ],
+      "icon": "lmms",
+      "net_mode": "none",
+      "gui": true,
+      "audio": true,
+      "gpu": false
+    },
+    "flameshot": {
+      "name": "Flameshot",
+      "summary": "Offline screenshot and annotation utility for testing and documentation.",
+      "category": "Creative",
+      "type": "desktop",
+      "apt_packages": [
+        "flameshot"
+      ],
+      "exec": [
+        "/usr/bin/flameshot",
+        "gui"
+      ],
+      "desktop_files": [
+        "org.flameshot.Flameshot.desktop"
+      ],
+      "icon": "org.flameshot.Flameshot",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "strawberry": {
+      "name": "Strawberry",
+      "summary": "Offline music player and local audio collection organizer.",
+      "category": "Media",
+      "type": "desktop",
+      "apt_packages": [
+        "strawberry"
+      ],
+      "exec": [
+        "/usr/bin/strawberry"
+      ],
+      "desktop_files": [
+        "org.strawberrymusicplayer.strawberry.desktop"
+      ],
+      "icon": "strawberry",
+      "net_mode": "none",
+      "gui": true,
+      "audio": true,
+      "gpu": false
+    },
+    "audacious": {
+      "name": "Audacious",
+      "summary": "Ultra-lightweight offline audio player focused on low resource usage.",
+      "category": "Media",
+      "type": "desktop",
+      "apt_packages": [
+        "audacious"
+      ],
+      "exec": [
+        "/usr/bin/audacious"
+      ],
+      "desktop_files": [
+        "audacious.desktop"
+      ],
+      "icon": "audacious",
+      "net_mode": "none",
+      "gui": true,
+      "audio": true,
+      "gpu": false
+    },
+    "okular": {
+      "name": "Okular",
+      "summary": "Universal offline document viewer with PDF annotations and form support.",
+      "category": "Media",
+      "type": "desktop",
+      "apt_packages": [
+        "okular"
+      ],
+      "exec": [
+        "/usr/bin/okular"
+      ],
+      "desktop_files": [
+        "org.kde.okular.desktop"
+      ],
+      "icon": "okular",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "foliate": {
+      "name": "Foliate",
+      "summary": "Clean, distraction-free offline e-book reader for EPUB, Mobipocket, and KF8.",
+      "category": "Media",
+      "type": "desktop",
+      "apt_packages": [
+        "foliate"
+      ],
+      "exec": [
+        "/usr/bin/foliate"
+      ],
+      "desktop_files": [
+        "com.github.johnfactotum.Foliate.desktop"
+      ],
+      "icon": "com.github.johnfactotum.Foliate",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "gthumb": {
+      "name": "gThumb",
+      "summary": "Fast offline image viewer, browser, and lightweight photo editor.",
+      "category": "Media",
+      "type": "desktop",
+      "apt_packages": [
+        "gthumb"
+      ],
+      "exec": [
+        "/usr/bin/gthumb"
+      ],
+      "desktop_files": [
+        "org.gnome.gThumb.desktop"
+      ],
+      "icon": "org.gnome.gThumb",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "transmission-gtk": {
+      "name": "Transmission",
+      "summary": "Lightweight BitTorrent client sandboxed and routed strictly through agora-ns.",
+      "category": "Network",
+      "type": "desktop",
+      "apt_packages": [
+        "transmission-gtk"
+      ],
+      "exec": [
+        "/usr/bin/transmission-gtk"
+      ],
+      "desktop_files": [
+        "transmission-gtk.desktop"
+      ],
+      "icon": "transmission",
+      "net_mode": "agora-ns",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "hexchat": {
+      "name": "HexChat",
+      "summary": "Classic IRC chat client sandboxed and routed strictly through agora-ns.",
+      "category": "Network",
+      "type": "desktop",
+      "apt_packages": [
+        "hexchat"
+      ],
+      "exec": [
+        "/usr/bin/hexchat"
+      ],
+      "desktop_files": [
+        "io.github.Hexchat.desktop"
+      ],
+      "icon": "hexchat",
+      "net_mode": "agora-ns",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "filezilla": {
+      "name": "FileZilla",
+      "summary": "SFTP and FTPS file transfer client sandboxed and routed via agora-ns.",
+      "category": "Network",
+      "type": "desktop",
+      "apt_packages": [
+        "filezilla"
+      ],
+      "exec": [
+        "/usr/bin/filezilla"
+      ],
+      "desktop_files": [
+        "filezilla.desktop"
+      ],
+      "icon": "filezilla",
+      "net_mode": "agora-ns",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "remmina": {
+      "name": "Remmina",
+      "summary": "Remote desktop client (RDP, VNC, SSH) sandboxed and routed via agora-ns.",
+      "category": "Network",
+      "type": "desktop",
+      "apt_packages": [
+        "remmina"
+      ],
+      "exec": [
+        "/usr/bin/remmina"
+      ],
+      "desktop_files": [
+        "org.remmina.Remmina.desktop"
+      ],
+      "icon": "org.remmina.Remmina",
+      "net_mode": "agora-ns",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "gajim": {
+      "name": "Gajim",
+      "summary": "Feature-rich XMPP chat client with OMEMO encryption routed via agora-ns.",
+      "category": "Network",
+      "type": "desktop",
+      "apt_packages": [
+        "gajim"
+      ],
+      "exec": [
+        "/usr/bin/gajim"
+      ],
+      "desktop_files": [
+        "org.gajim.Gajim.desktop"
+      ],
+      "icon": "org.gajim.Gajim",
+      "net_mode": "agora-ns",
+      "gui": true,
+      "audio": true,
+      "gpu": false
+    },
+    "kate": {
+      "name": "Kate",
+      "summary": "Advanced offline multi-document code editor with split views and diffing.",
+      "category": "Dev & Audit",
+      "type": "desktop",
+      "apt_packages": [
+        "kate"
+      ],
+      "exec": [
+        "/usr/bin/kate"
+      ],
+      "desktop_files": [
+        "org.kde.kate.desktop"
+      ],
+      "icon": "kate",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "gitg": {
+      "name": "gitg",
+      "summary": "Offline visual Git repository browser and commit history auditor.",
+      "category": "Dev & Audit",
+      "type": "desktop",
+      "apt_packages": [
+        "gitg"
+      ],
+      "exec": [
+        "/usr/bin/gitg"
+      ],
+      "desktop_files": [
+        "org.gnome.gitg.desktop"
+      ],
+      "icon": "org.gnome.gitg",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "zeal": {
+      "name": "Zeal",
+      "summary": "Offline API documentation browser for local development without clearnet.",
+      "category": "Dev & Audit",
+      "type": "desktop",
+      "apt_packages": [
+        "zeal"
+      ],
+      "exec": [
+        "/usr/bin/zeal"
+      ],
+      "desktop_files": [
+        "org.zealdocs.zeal.desktop"
+      ],
+      "icon": "zeal",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "thonny": {
+      "name": "Thonny",
+      "summary": "Lightweight offline Python IDE with step-through debugger for scripting.",
+      "category": "Dev & Audit",
+      "type": "desktop",
+      "apt_packages": [
+        "thonny"
+      ],
+      "exec": [
+        "/usr/bin/thonny"
+      ],
+      "desktop_files": [
+        "org.thonny.Thonny.desktop"
+      ],
+      "icon": "org.thonny.Thonny",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "codeblocks": {
+      "name": "Code::Blocks",
+      "summary": "Offline C, C++, and Fortran IDE with integrated debugger support.",
+      "category": "Dev & Audit",
+      "type": "desktop",
+      "apt_packages": [
+        "codeblocks"
+      ],
+      "exec": [
+        "/usr/bin/codeblocks"
+      ],
+      "desktop_files": [
+        "codeblocks.desktop"
+      ],
+      "icon": "codeblocks",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "kdevelop": {
+      "name": "KDevelop",
+      "summary": "Offline multi-language IDE for C, C++, Python, and PHP projects.",
+      "category": "Dev & Audit",
+      "type": "desktop",
+      "apt_packages": [
+        "kdevelop"
+      ],
+      "exec": [
+        "/usr/bin/kdevelop"
+      ],
+      "desktop_files": [
+        "org.kde.kdevelop.desktop"
+      ],
+      "icon": "kdevelop",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "bluefish": {
+      "name": "Bluefish",
+      "summary": "Fast offline HTML, CSS, and JavaScript editor for building Agora sites.",
+      "category": "Dev & Audit",
+      "type": "desktop",
+      "apt_packages": [
+        "bluefish"
+      ],
+      "exec": [
+        "/usr/bin/bluefish"
+      ],
+      "desktop_files": [
+        "bluefish.desktop"
+      ],
+      "icon": "bluefish",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "spyder": {
+      "name": "Spyder",
+      "summary": "Offline scientific Python IDE with interactive console and variable explorer.",
+      "category": "Dev & Audit",
+      "type": "desktop",
+      "apt_packages": [
+        "spyder"
+      ],
+      "exec": [
+        "/usr/bin/spyder"
+      ],
+      "desktop_files": [
+        "spyder.desktop"
+      ],
+      "icon": "spyder",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "diffuse": {
+      "name": "Diffuse",
+      "summary": "Lightweight offline graphical diff and merge tool for auditing code.",
+      "category": "Dev & Audit",
+      "type": "desktop",
+      "apt_packages": [
+        "diffuse"
+      ],
+      "exec": [
+        "/usr/bin/diffuse"
+      ],
+      "desktop_files": [
+        "io.github.mightycreak.Diffuse.desktop"
+      ],
+      "icon": "io.github.mightycreak.Diffuse",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "kdiff3": {
+      "name": "KDiff3",
+      "summary": "Offline 3-way file and directory diff/merge auditor.",
+      "category": "Dev & Audit",
+      "type": "desktop",
+      "apt_packages": [
+        "kdiff3"
+      ],
+      "exec": [
+        "/usr/bin/kdiff3"
+      ],
+      "desktop_files": [
+        "org.kde.kdiff3.desktop"
+      ],
+      "icon": "kdiff3",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "git-cola": {
+      "name": "Git Cola",
+      "summary": "Offline graphical Git client for inspecting diffs, staging, and commits.",
+      "category": "Dev & Audit",
+      "type": "desktop",
+      "apt_packages": [
+        "git-cola"
+      ],
+      "exec": [
+        "/usr/bin/git-cola"
+      ],
+      "desktop_files": [
+        "git-cola.desktop"
+      ],
+      "icon": "git-cola",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "gitk": {
+      "name": "gitk",
+      "summary": "Fast, minimal offline Git repository history and commit graph viewer.",
+      "category": "Dev & Audit",
+      "type": "desktop",
+      "apt_packages": [
+        "gitk"
+      ],
+      "exec": [
+        "/usr/bin/gitk"
+      ],
+      "desktop_files": [],
+      "icon": "git",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "okteta": {
+      "name": "Okteta",
+      "summary": "Offline hex editor with binary structure decoding for security audits.",
+      "category": "Dev & Audit",
+      "type": "desktop",
+      "apt_packages": [
+        "okteta"
+      ],
+      "exec": [
+        "/usr/bin/okteta"
+      ],
+      "desktop_files": [
+        "org.kde.okteta.desktop"
+      ],
+      "icon": "okteta",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "kcachegrind": {
+      "name": "KCachegrind",
+      "summary": "Offline Callgrind/Valgrind profile visualizer for performance auditing.",
+      "category": "Dev & Audit",
+      "type": "desktop",
+      "apt_packages": [
+        "kcachegrind"
+      ],
+      "exec": [
+        "/usr/bin/kcachegrind"
+      ],
+      "desktop_files": [
+        "org.kde.kcachegrind.desktop"
+      ],
+      "icon": "kcachegrind",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "qtcreator": {
+      "name": "Qt Creator",
+      "summary": "Offline C++, QML, and Qt UI development environment.",
+      "category": "Dev & Audit",
+      "type": "desktop",
+      "apt_packages": [
+        "qtcreator"
+      ],
+      "exec": [
+        "/usr/bin/qtcreator"
+      ],
+      "desktop_files": [
+        "org.qt-project.qtcreator.desktop"
+      ],
+      "icon": "QtProject-qtcreator",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "glade": {
+      "name": "Glade",
+      "summary": "Offline GTK user interface designer for building Linux desktop apps.",
+      "category": "Dev & Audit",
+      "type": "desktop",
+      "apt_packages": [
+        "glade"
+      ],
+      "exec": [
+        "/usr/bin/glade"
+      ],
+      "desktop_files": [
+        "org.gnome.Glade.desktop"
+      ],
+      "icon": "org.gnome.Glade",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "dia": {
+      "name": "Dia",
+      "summary": "Offline diagram editor for network topologies, threat models, and flowcharts.",
+      "category": "Dev & Audit",
+      "type": "desktop",
+      "apt_packages": [
+        "dia"
+      ],
+      "exec": [
+        "/usr/bin/dia"
+      ],
+      "desktop_files": [
+        "dia.desktop"
+      ],
+      "icon": "dia",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "cherrytree": {
+      "name": "CherryTree",
+      "summary": "Offline hierarchical note-taking app with syntax highlighting for audit logs.",
+      "category": "Dev & Audit",
+      "type": "desktop",
+      "apt_packages": [
+        "cherrytree"
+      ],
+      "exec": [
+        "/usr/bin/cherrytree"
+      ],
+      "desktop_files": [
+        "cherrytree.desktop"
+      ],
+      "icon": "cherrytree",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "ghostwriter": {
+      "name": "ghostwriter",
+      "summary": "Distraction-free offline Markdown editor with live HTML preview.",
+      "category": "Dev & Audit",
+      "type": "desktop",
+      "apt_packages": [
+        "ghostwriter"
+      ],
+      "exec": [
+        "/usr/bin/ghostwriter"
+      ],
+      "desktop_files": [
+        "org.kde.ghostwriter.desktop"
+      ],
+      "icon": "ghostwriter",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "kompare": {
+      "name": "Kompare",
+      "summary": "Offline visual diff and patch viewer for reviewing source changes.",
+      "category": "Dev & Audit",
+      "type": "desktop",
+      "apt_packages": [
+        "kompare"
+      ],
+      "exec": [
+        "/usr/bin/kompare"
+      ],
+      "desktop_files": [
+        "org.kde.kompare.desktop"
+      ],
+      "icon": "kompare",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "ddd": {
+      "name": "GNU DDD",
+      "summary": "Offline graphical front-end for GDB and command-line debuggers.",
+      "category": "Dev & Audit",
+      "type": "desktop",
+      "apt_packages": [
+        "ddd"
+      ],
+      "exec": [
+        "/usr/bin/ddd"
+      ],
+      "desktop_files": [
+        "ddd.desktop"
+      ],
+      "icon": "ddd",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "featherpad": {
+      "name": "FeatherPad",
+      "summary": "Ultra-lightweight offline Qt plain-text and syntax-highlighted code editor.",
+      "category": "Dev & Audit",
+      "type": "desktop",
+      "apt_packages": [
+        "featherpad"
+      ],
+      "exec": [
+        "/usr/bin/featherpad"
+      ],
+      "desktop_files": [
+        "featherpad.desktop"
+      ],
+      "icon": "featherpad",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "deluge-gtk": {
+      "name": "Deluge",
+      "summary": "Modular BitTorrent client sandboxed and routed strictly through agora-ns.",
+      "category": "Network",
+      "type": "desktop",
+      "apt_packages": [
+        "deluge-gtk"
+      ],
+      "exec": [
+        "/usr/bin/deluge-gtk"
+      ],
+      "desktop_files": [
+        "deluge.desktop"
+      ],
+      "icon": "deluge",
+      "net_mode": "agora-ns",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "ktorrent": {
+      "name": "KTorrent",
+      "summary": "Feature-rich BitTorrent client sandboxed and routed via agora-ns.",
+      "category": "Network",
+      "type": "desktop",
+      "apt_packages": [
+        "ktorrent"
+      ],
+      "exec": [
+        "/usr/bin/ktorrent"
+      ],
+      "desktop_files": [
+        "org.kde.ktorrent.desktop"
+      ],
+      "icon": "ktorrent",
+      "net_mode": "agora-ns",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "nicotine": {
+      "name": "Nicotine+",
+      "summary": "Graphical Soulseek P2P file-sharing client routed strictly through agora-ns.",
+      "category": "Network",
+      "type": "desktop",
+      "apt_packages": [
+        "nicotine"
+      ],
+      "exec": [
+        "/usr/bin/nicotine"
+      ],
+      "desktop_files": [
+        "org.nicotine_plus.Nicotine.desktop"
+      ],
+      "icon": "org.nicotine_plus.Nicotine",
+      "net_mode": "agora-ns",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "pidgin": {
+      "name": "Pidgin",
+      "summary": "Multi-protocol instant messenger with OTR support routed via agora-ns.",
+      "category": "Network",
+      "type": "desktop",
+      "apt_packages": [
+        "pidgin"
+      ],
+      "exec": [
+        "/usr/bin/pidgin"
+      ],
+      "desktop_files": [
+        "pidgin.desktop"
+      ],
+      "icon": "pidgin",
+      "net_mode": "agora-ns",
+      "gui": true,
+      "audio": true,
+      "gpu": false
+    },
+    "quassel-client": {
+      "name": "Quassel IRC",
+      "summary": "Modern distributed IRC client sandboxed and routed via agora-ns.",
+      "category": "Network",
+      "type": "desktop",
+      "apt_packages": [
+        "quassel-client"
+      ],
+      "exec": [
+        "/usr/bin/quasselclient"
+      ],
+      "desktop_files": [
+        "quasselclient.desktop"
+      ],
+      "icon": "quassel",
+      "net_mode": "agora-ns",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "claws-mail": {
+      "name": "Claws Mail",
+      "summary": "Fast, lightweight clearnet email and RSS client routed via agora-ns.",
+      "category": "Network",
+      "type": "desktop",
+      "apt_packages": [
+        "claws-mail"
+      ],
+      "exec": [
+        "/usr/bin/claws-mail"
+      ],
+      "desktop_files": [
+        "claws-mail.desktop"
+      ],
+      "icon": "claws-mail",
+      "net_mode": "agora-ns",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "akregator": {
+      "name": "Akregator",
+      "summary": "KDE RSS and Atom feed aggregator sandboxed and routed via agora-ns.",
+      "category": "Network",
+      "type": "desktop",
+      "apt_packages": [
+        "akregator"
+      ],
+      "exec": [
+        "/usr/bin/akregator"
+      ],
+      "desktop_files": [
+        "org.kde.akregator.desktop"
+      ],
+      "icon": "akregator",
+      "net_mode": "agora-ns",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "falkon": {
+      "name": "Falkon",
+      "summary": "Lightweight Qt web browser with built-in adblocking routed via agora-ns.",
+      "category": "Network",
+      "type": "desktop",
+      "apt_packages": [
+        "falkon"
+      ],
+      "exec": [
+        "/usr/bin/falkon"
+      ],
+      "desktop_files": [
+        "org.kde.falkon.desktop"
+      ],
+      "icon": "falkon",
+      "net_mode": "agora-ns",
+      "gui": true,
+      "audio": true,
+      "gpu": true
+    },
+    "epiphany-browser": {
+      "name": "GNOME Web (Epiphany)",
+      "summary": "Minimalist WebKit clearnet browser sandboxed and routed via agora-ns.",
+      "category": "Network",
+      "type": "desktop",
+      "apt_packages": [
+        "epiphany-browser"
+      ],
+      "exec": [
+        "/usr/bin/epiphany"
+      ],
+      "desktop_files": [
+        "org.gnome.Epiphany.desktop"
+      ],
+      "icon": "org.gnome.Epiphany",
+      "net_mode": "agora-ns",
+      "gui": true,
+      "audio": true,
+      "gpu": true
+    },
+    "uget": {
+      "name": "uGet",
+      "summary": "Lightweight HTTP/FTP download manager sandboxed and routed via agora-ns.",
+      "category": "Network",
+      "type": "desktop",
+      "apt_packages": [
+        "uget"
+      ],
+      "exec": [
+        "/usr/bin/uget-gtk"
+      ],
+      "desktop_files": [
+        "uget-gtk.desktop"
+      ],
+      "icon": "uget-icon",
+      "net_mode": "agora-ns",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "putty": {
+      "name": "PuTTY",
+      "summary": "Graphical SSH, Telnet, and serial terminal client routed via agora-ns.",
+      "category": "Network",
+      "type": "desktop",
+      "apt_packages": [
+        "putty"
+      ],
+      "exec": [
+        "/usr/bin/putty"
+      ],
+      "desktop_files": [
+        "putty.desktop"
+      ],
+      "icon": "putty",
+      "net_mode": "agora-ns",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "tigervnc-viewer": {
+      "name": "TigerVNC Viewer",
+      "summary": "Fast, lightweight VNC remote desktop viewer routed via agora-ns.",
+      "category": "Network",
+      "type": "desktop",
+      "apt_packages": [
+        "tigervnc-viewer"
+      ],
+      "exec": [
+        "/usr/bin/xtigervncviewer"
+      ],
+      "desktop_files": [
+        "xtigervncviewer.desktop"
+      ],
+      "icon": "tigervnc",
+      "net_mode": "agora-ns",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "konversation": {
+      "name": "Konversation",
+      "summary": "User-friendly KDE IRC client sandboxed and routed strictly via agora-ns.",
+      "category": "Network",
+      "type": "desktop",
+      "apt_packages": [
+        "konversation"
+      ],
+      "exec": [
+        "/usr/bin/konversation"
+      ],
+      "desktop_files": [
+        "org.kde.konversation.desktop"
+      ],
+      "icon": "konversation",
+      "net_mode": "agora-ns",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "mumble": {
+      "name": "Mumble",
+      "summary": "Low-latency, encrypted open-source voice chat client routed via agora-ns.",
+      "category": "Network",
+      "type": "desktop",
+      "apt_packages": [
+        "mumble"
+      ],
+      "exec": [
+        "/usr/bin/mumble"
+      ],
+      "desktop_files": [
+        "info.mumble.Mumble.desktop"
+      ],
+      "icon": "mumble",
+      "net_mode": "agora-ns",
+      "gui": true,
+      "audio": true,
+      "gpu": false
+    },
+    "seahorse": {
+      "name": "Seahorse",
+      "summary": "Offline GNOME manager for PGP keys, SSH keys, and local keyrings.",
+      "category": "Security",
+      "type": "desktop",
+      "apt_packages": [
+        "seahorse"
+      ],
+      "exec": [
+        "/usr/bin/seahorse"
+      ],
+      "desktop_files": [
+        "org.gnome.seahorse.Application.desktop"
+      ],
+      "icon": "org.gnome.seahorse.Application",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "zulucrypt-gui": {
+      "name": "zuluCrypt",
+      "summary": "Offline GUI for creating and managing encrypted LUKS/VeraCrypt containers.",
+      "category": "Security",
+      "type": "desktop",
+      "apt_packages": [
+        "zulucrypt-gui"
+      ],
+      "exec": [
+        "/usr/bin/zuluCrypt-gui"
+      ],
+      "desktop_files": [
+        "zuluCrypt-gui.desktop"
+      ],
+      "icon": "zuluCrypt",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "sirikali": {
+      "name": "SiriKali",
+      "summary": "Offline GUI frontend for CryFS, EncFS, and gocryptfs encrypted folders.",
+      "category": "Security",
+      "type": "desktop",
+      "apt_packages": [
+        "sirikali"
+      ],
+      "exec": [
+        "/usr/bin/sirikali"
+      ],
+      "desktop_files": [
+        "io.github.mhogomchungu.sirikali.desktop"
+      ],
+      "icon": "sirikali",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "otpclient": {
+      "name": "OTPClient",
+      "summary": "Offline 2FA authenticator supporting TOTP and HOTP encrypted vaults.",
+      "category": "Security",
+      "type": "desktop",
+      "apt_packages": [
+        "otpclient"
+      ],
+      "exec": [
+        "/usr/bin/otpclient"
+      ],
+      "desktop_files": [
+        "com.github.paolostivanin.OTPClient.desktop"
+      ],
+      "icon": "com.github.paolostivanin.OTPClient",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "bleachbit": {
+      "name": "BleachBit",
+      "summary": "Offline file shredder and cache/trace cleaner.",
+      "category": "Security",
+      "type": "desktop",
+      "apt_packages": [
+        "bleachbit"
+      ],
+      "exec": [
+        "/usr/bin/bleachbit"
+      ],
+      "desktop_files": [
+        "org.bleachbit.BleachBit.desktop"
+      ],
+      "icon": "bleachbit",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "xca": {
+      "name": "XCA",
+      "summary": "Offline X.509 Certificate Authority and TLS key management tool.",
+      "category": "Security",
+      "type": "desktop",
+      "apt_packages": [
+        "xca"
+      ],
+      "exec": [
+        "/usr/bin/xca"
+      ],
+      "desktop_files": [
+        "de.hohnstaedt.xca.desktop"
+      ],
+      "icon": "xca",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "rawtherapee": {
+      "name": "RawTherapee",
+      "summary": "Offline RAW photo processor with advanced color and tone controls.",
+      "category": "Creative",
+      "type": "desktop",
+      "apt_packages": [
+        "rawtherapee"
+      ],
+      "exec": [
+        "/usr/bin/rawtherapee"
+      ],
+      "desktop_files": [
+        "rawtherapee.desktop"
+      ],
+      "icon": "rawtherapee",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": true
+    },
+    "openshot-qt": {
+      "name": "OpenShot",
+      "summary": "Accessible offline video editor for quick cuts, titles, and exports.",
+      "category": "Creative",
+      "type": "desktop",
+      "apt_packages": [
+        "openshot-qt"
+      ],
+      "exec": [
+        "/usr/bin/openshot-qt"
+      ],
+      "desktop_files": [
+        "org.openshot.OpenShot.desktop"
+      ],
+      "icon": "openshot-qt",
+      "net_mode": "none",
+      "gui": true,
+      "audio": true,
+      "gpu": true
+    },
+    "pitivi": {
+      "name": "Pitivi",
+      "summary": "Clean offline GTK non-linear video editor built on GStreamer.",
+      "category": "Creative",
+      "type": "desktop",
+      "apt_packages": [
+        "pitivi"
+      ],
+      "exec": [
+        "/usr/bin/pitivi"
+      ],
+      "desktop_files": [
+        "org.pitivi.Pitivi.desktop"
+      ],
+      "icon": "org.pitivi.Pitivi",
+      "net_mode": "none",
+      "gui": true,
+      "audio": true,
+      "gpu": true
+    },
+    "ardour": {
+      "name": "Ardour",
+      "summary": "Professional offline digital audio workstation for multitrack recording.",
+      "category": "Creative",
+      "type": "desktop",
+      "apt_packages": [
+        "ardour"
+      ],
+      "exec": [
+        "/usr/bin/ardour8"
+      ],
+      "desktop_files": [
+        "ardour8.desktop"
+      ],
+      "icon": "ardour",
+      "net_mode": "none",
+      "gui": true,
+      "audio": true,
+      "gpu": false
+    },
+    "hydrogen": {
+      "name": "Hydrogen",
+      "summary": "Offline drum machine and pattern-based audio sequencer.",
+      "category": "Creative",
+      "type": "desktop",
+      "apt_packages": [
+        "hydrogen"
+      ],
+      "exec": [
+        "/usr/bin/hydrogen"
+      ],
+      "desktop_files": [
+        "org.hydrogenmusic.Hydrogen.desktop"
+      ],
+      "icon": "org.hydrogenmusic.Hydrogen",
+      "net_mode": "none",
+      "gui": true,
+      "audio": true,
+      "gpu": false
+    },
+    "fontforge": {
+      "name": "FontForge",
+      "summary": "Offline outline font editor for creating and inspecting custom typography.",
+      "category": "Creative",
+      "type": "desktop",
+      "apt_packages": [
+        "fontforge"
+      ],
+      "exec": [
+        "/usr/bin/fontforge"
+      ],
+      "desktop_files": [
+        "org.fontforge.FontForge.desktop"
+      ],
+      "icon": "org.fontforge.FontForge",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "smplayer": {
+      "name": "SMPlayer",
+      "summary": "Offline media player with built-in codecs, playlists, and subtitle tools.",
+      "category": "Media",
+      "type": "desktop",
+      "apt_packages": [
+        "smplayer"
+      ],
+      "exec": [
+        "/usr/bin/smplayer"
+      ],
+      "desktop_files": [
+        "smplayer.desktop"
+      ],
+      "icon": "smplayer",
+      "net_mode": "none",
+      "gui": true,
+      "audio": true,
+      "gpu": true
+    },
+    "celluloid": {
+      "name": "Celluloid",
+      "summary": "Clean offline GTK frontend for the mpv media player.",
+      "category": "Media",
+      "type": "desktop",
+      "apt_packages": [
+        "celluloid"
+      ],
+      "exec": [
+        "/usr/bin/celluloid"
+      ],
+      "desktop_files": [
+        "io.github.celluloid_player.Celluloid.desktop"
+      ],
+      "icon": "io.github.celluloid_player.Celluloid",
+      "net_mode": "none",
+      "gui": true,
+      "audio": true,
+      "gpu": true
+    },
+    "rhythmbox": {
+      "name": "Rhythmbox",
+      "summary": "Offline music library manager and local audio player.",
+      "category": "Media",
+      "type": "desktop",
+      "apt_packages": [
+        "rhythmbox"
+      ],
+      "exec": [
+        "/usr/bin/rhythmbox"
+      ],
+      "desktop_files": [
+        "org.gnome.Rhythmbox3.desktop"
+      ],
+      "icon": "org.gnome.Rhythmbox3",
+      "net_mode": "none",
+      "gui": true,
+      "audio": true,
+      "gpu": false
+    },
+    "kid3-qt": {
+      "name": "Kid3",
+      "summary": "Offline audio metadata and ID3/FLAC/Vorbis tag editor.",
+      "category": "Media",
+      "type": "desktop",
+      "apt_packages": [
+        "kid3-qt"
+      ],
+      "exec": [
+        "/usr/bin/kid3-qt"
+      ],
+      "desktop_files": [
+        "org.kde.kid3-qt.desktop"
+      ],
+      "icon": "kid3-qt",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "soundconverter": {
+      "name": "SoundConverter",
+      "summary": "Fast offline batch audio converter (FLAC, Opus, Ogg, MP3, WAV).",
+      "category": "Media",
+      "type": "desktop",
+      "apt_packages": [
+        "soundconverter"
+      ],
+      "exec": [
+        "/usr/bin/soundconverter"
+      ],
+      "desktop_files": [
+        "soundconverter.desktop"
+      ],
+      "icon": "soundconverter",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "nomacs": {
+      "name": "nomacs",
+      "summary": "Fast, lightweight offline image viewer with RAW and PSD support.",
+      "category": "Media",
+      "type": "desktop",
+      "apt_packages": [
+        "nomacs"
+      ],
+      "exec": [
+        "/usr/bin/nomacs"
+      ],
+      "desktop_files": [
+        "org.nomacs.ImageLounge.desktop"
+      ],
+      "icon": "nomacs",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "passwordsafe": {
+      "name": "Password Safe",
+      "summary": "Offline open-source password vault originally designed by Bruce Schneier.",
+      "category": "Security",
+      "type": "desktop",
+      "apt_packages": [
+        "passwordsafe"
+      ],
+      "exec": [
+        "/usr/bin/pwsafe"
+      ],
+      "desktop_files": [
+        "pwsafe.desktop"
+      ],
+      "icon": "pwsafe",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "keepass2": {
+      "name": "KeePass 2",
+      "summary": "Offline password database manager compatible with KDBX vaults.",
+      "category": "Security",
+      "type": "desktop",
+      "apt_packages": [
+        "keepass2"
+      ],
+      "exec": [
+        "/usr/bin/keepass2"
+      ],
+      "desktop_files": [
+        "keepass2.desktop"
+      ],
+      "icon": "keepass2",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "kgpg": {
+      "name": "KGpg",
+      "summary": "Offline KDE frontend for GnuPG key management and file encryption.",
+      "category": "Security",
+      "type": "desktop",
+      "apt_packages": [
+        "kgpg"
+      ],
+      "exec": [
+        "/usr/bin/kgpg"
+      ],
+      "desktop_files": [
+        "org.kde.kgpg.desktop"
+      ],
+      "icon": "kgpg",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "clamtk": {
+      "name": "ClamTk",
+      "summary": "Offline graphical frontend for ClamAV malware scanning of downloaded files.",
+      "category": "Security",
+      "type": "desktop",
+      "apt_packages": [
+        "clamtk"
+      ],
+      "exec": [
+        "/usr/bin/clamtk"
+      ],
+      "desktop_files": [
+        "clamtk.desktop"
+      ],
+      "icon": "clamtk",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "kwalletmanager": {
+      "name": "KWalletManager",
+      "summary": "Offline KDE wallet manager for inspecting and organizing encrypted credentials.",
+      "category": "Security",
+      "type": "desktop",
+      "apt_packages": [
+        "kwalletmanager"
+      ],
+      "exec": [
+        "/usr/bin/kwalletmanager5"
+      ],
+      "desktop_files": [
+        "org.kde.kwalletmanager5.desktop"
+      ],
+      "icon": "kwalletmanager",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "qtqr": {
+      "name": "QtQR",
+      "summary": "Offline QR code generator and decoder for air-gapped tickets and keys.",
+      "category": "Security",
+      "type": "desktop",
+      "apt_packages": [
+        "qtqr"
+      ],
+      "exec": [
+        "/usr/bin/qtqr"
+      ],
+      "desktop_files": [
+        "qtqr.desktop"
+      ],
+      "icon": "qtqr",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "sweeper": {
+      "name": "Sweeper",
+      "summary": "Offline system trace cleaner for clearing clipboard, thumbnails, and caches.",
+      "category": "Security",
+      "type": "desktop",
+      "apt_packages": [
+        "sweeper"
+      ],
+      "exec": [
+        "/usr/bin/sweeper"
+      ],
+      "desktop_files": [
+        "org.kde.sweeper.desktop"
+      ],
+      "icon": "trash-empty",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "baobab": {
+      "name": "Disk Usage Analyzer",
+      "summary": "Offline graphical storage auditor for inspecting directory trees and bloat.",
+      "category": "Security",
+      "type": "desktop",
+      "apt_packages": [
+        "baobab"
+      ],
+      "exec": [
+        "/usr/bin/baobab"
+      ],
+      "desktop_files": [
+        "org.gnome.baobab.desktop"
+      ],
+      "icon": "org.gnome.baobab",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "qdirstat": {
+      "name": "QDirStat",
+      "summary": "Fast offline Qt disk usage and directory tree auditor.",
+      "category": "Security",
+      "type": "desktop",
+      "apt_packages": [
+        "qdirstat"
+      ],
+      "exec": [
+        "/usr/bin/qdirstat"
+      ],
+      "desktop_files": [
+        "qdirstat.desktop"
+      ],
+      "icon": "qdirstat",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "nitrokey-app": {
+      "name": "Nitrokey App",
+      "summary": "Offline management tool for Nitrokey hardware security keys and OTP slots.",
+      "category": "Security",
+      "type": "desktop",
+      "apt_packages": [
+        "nitrokey-app"
+      ],
+      "exec": [
+        "/usr/bin/nitrokey-app"
+      ],
+      "desktop_files": [
+        "nitrokey-app.desktop"
+      ],
+      "icon": "nitrokey-app",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "sylpheed": {
+      "name": "Sylpheed",
+      "summary": "Lightweight, fast clearnet email client sandboxed and routed via agora-ns.",
+      "category": "Network",
+      "type": "desktop",
+      "apt_packages": [
+        "sylpheed"
+      ],
+      "exec": [
+        "/usr/bin/sylpheed"
+      ],
+      "desktop_files": [
+        "sylpheed.desktop"
+      ],
+      "icon": "sylpheed",
+      "net_mode": "agora-ns",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "evolution": {
+      "name": "Evolution",
+      "summary": "Full-featured clearnet email, calendar, and GPG client routed via agora-ns.",
+      "category": "Network",
+      "type": "desktop",
+      "apt_packages": [
+        "evolution"
+      ],
+      "exec": [
+        "/usr/bin/evolution"
+      ],
+      "desktop_files": [
+        "org.gnome.Evolution.desktop"
+      ],
+      "icon": "evolution",
+      "net_mode": "agora-ns",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "geary": {
+      "name": "Geary",
+      "summary": "Clean, modern GTK clearnet email client routed strictly via agora-ns.",
+      "category": "Network",
+      "type": "desktop",
+      "apt_packages": [
+        "geary"
+      ],
+      "exec": [
+        "/usr/bin/geary"
+      ],
+      "desktop_files": [
+        "org.gnome.Geary.desktop"
+      ],
+      "icon": "org.gnome.Geary",
+      "net_mode": "agora-ns",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "trojita": {
+      "name": "Trojita",
+      "summary": "Fast, bandwidth-conscious Qt IMAP email client routed via agora-ns.",
+      "category": "Network",
+      "type": "desktop",
+      "apt_packages": [
+        "trojita"
+      ],
+      "exec": [
+        "/usr/bin/trojita"
+      ],
+      "desktop_files": [
+        "org.kde.trojita.desktop"
+      ],
+      "icon": "trojita",
+      "net_mode": "agora-ns",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "kmail": {
+      "name": "KMail",
+      "summary": "KDE clearnet email client with OpenPGP/S-MIME support routed via agora-ns.",
+      "category": "Network",
+      "type": "desktop",
+      "apt_packages": [
+        "kmail"
+      ],
+      "exec": [
+        "/usr/bin/kmail"
+      ],
+      "desktop_files": [
+        "org.kde.kmail2.desktop"
+      ],
+      "icon": "kmail",
+      "net_mode": "agora-ns",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "linphone-desktop": {
+      "name": "Linphone",
+      "summary": "Encrypted open-source SIP VoIP and messaging client routed via agora-ns.",
+      "category": "Network",
+      "type": "desktop",
+      "apt_packages": [
+        "linphone-desktop"
+      ],
+      "exec": [
+        "/usr/bin/linphone"
+      ],
+      "desktop_files": [
+        "linphone.desktop"
+      ],
+      "icon": "linphone",
+      "net_mode": "agora-ns",
+      "gui": true,
+      "audio": true,
+      "gpu": false
+    },
+    "jami": {
+      "name": "Jami",
+      "summary": "Distributed P2P encrypted messaging, voice, and video routed via agora-ns.",
+      "category": "Network",
+      "type": "desktop",
+      "apt_packages": [
+        "jami"
+      ],
+      "exec": [
+        "/usr/bin/jami"
+      ],
+      "desktop_files": [
+        "net.jami.Jami.desktop"
+      ],
+      "icon": "jami",
+      "net_mode": "agora-ns",
+      "gui": true,
+      "audio": true,
+      "gpu": true
+    },
+    "psi-plus": {
+      "name": "Psi+",
+      "summary": "Power-user XMPP client with OMEMO/PGP encryption routed via agora-ns.",
+      "category": "Network",
+      "type": "desktop",
+      "apt_packages": [
+        "psi-plus"
+      ],
+      "exec": [
+        "/usr/bin/psi-plus"
+      ],
+      "desktop_files": [
+        "psi-plus.desktop"
+      ],
+      "icon": "psi-plus",
+      "net_mode": "agora-ns",
+      "gui": true,
+      "audio": true,
+      "gpu": false
+    },
+    "smuxi-frontend-gnome": {
+      "name": "Smuxi",
+      "summary": "Flexible IRC and XMPP chat client sandboxed and routed via agora-ns.",
+      "category": "Network",
+      "type": "desktop",
+      "apt_packages": [
+        "smuxi-frontend-gnome"
+      ],
+      "exec": [
+        "/usr/bin/smuxi-frontend-gnome"
+      ],
+      "desktop_files": [
+        "smuxi-frontend-gnome.desktop"
+      ],
+      "icon": "smuxi-frontend-gnome",
+      "net_mode": "agora-ns",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "rssguard": {
+      "name": "RSS Guard",
+      "summary": "Modern Qt RSS/Atom/JSON feed reader sandboxed and routed via agora-ns.",
+      "category": "Network",
+      "type": "desktop",
+      "apt_packages": [
+        "rssguard"
+      ],
+      "exec": [
+        "/usr/bin/rssguard"
+      ],
+      "desktop_files": [
+        "io.github.martinrotter.rssguard.desktop"
+      ],
+      "icon": "io.github.martinrotter.rssguard",
+      "net_mode": "agora-ns",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "amule": {
+      "name": "aMule",
+      "summary": "Classic eD2k and Kademlia P2P file-sharing client routed via agora-ns.",
+      "category": "Network",
+      "type": "desktop",
+      "apt_packages": [
+        "amule"
+      ],
+      "exec": [
+        "/usr/bin/amule"
+      ],
+      "desktop_files": [
+        "amule.desktop"
+      ],
+      "icon": "amule",
+      "net_mode": "agora-ns",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "gftp": {
+      "name": "gFTP",
+      "summary": "Lightweight multithreaded SFTP/FTPS file transfer client routed via agora-ns.",
+      "category": "Network",
+      "type": "desktop",
+      "apt_packages": [
+        "gftp"
+      ],
+      "exec": [
+        "/usr/bin/gftp"
+      ],
+      "desktop_files": [
+        "gftp.desktop"
+      ],
+      "icon": "gftp",
+      "net_mode": "agora-ns",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "krdc": {
+      "name": "KRDC",
+      "summary": "KDE remote desktop client for RDP and VNC sessions routed via agora-ns.",
+      "category": "Network",
+      "type": "desktop",
+      "apt_packages": [
+        "krdc"
+      ],
+      "exec": [
+        "/usr/bin/krdc"
+      ],
+      "desktop_files": [
+        "org.kde.krdc.desktop"
+      ],
+      "icon": "krdc",
+      "net_mode": "agora-ns",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "mtr": {
+      "name": "MTR (GTK)",
+      "summary": "Graphical traceroute and ping network diagnostic tool routed via agora-ns.",
+      "category": "Network",
+      "type": "desktop",
+      "apt_packages": [
+        "mtr"
+      ],
+      "exec": [
+        "/usr/bin/mtr",
+        "--gtk"
+      ],
+      "desktop_files": [],
+      "icon": "network-workgroup",
+      "net_mode": "agora-ns",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "emacs-gtk": {
+      "name": "GNU Emacs",
+      "summary": "Extensible offline programmer's editor and Org-mode workspace.",
+      "category": "Dev & Audit",
+      "type": "desktop",
+      "apt_packages": [
+        "emacs-gtk"
+      ],
+      "exec": [
+        "/usr/bin/emacs"
+      ],
+      "desktop_files": [
+        "emacs.desktop"
+      ],
+      "icon": "emacs",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "vim-gtk3": {
+      "name": "GVim",
+      "summary": "Graphical offline Vim editor for fast code auditing and scripting.",
+      "category": "Dev & Audit",
+      "type": "desktop",
+      "apt_packages": [
+        "vim-gtk3"
+      ],
+      "exec": [
+        "/usr/bin/gvim"
+      ],
+      "desktop_files": [
+        "gvim.desktop"
+      ],
+      "icon": "gvim",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "scite": {
+      "name": "SciTE",
+      "summary": "Lightweight offline Scintilla-based source code editor.",
+      "category": "Dev & Audit",
+      "type": "desktop",
+      "apt_packages": [
+        "scite"
+      ],
+      "exec": [
+        "/usr/bin/SciTE"
+      ],
+      "desktop_files": [
+        "SciTE.desktop"
+      ],
+      "icon": "Sci48M",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "mousepad": {
+      "name": "Mousepad",
+      "summary": "Fast, minimalist offline GTK text and config file editor.",
+      "category": "Dev & Audit",
+      "type": "desktop",
+      "apt_packages": [
+        "mousepad"
+      ],
+      "exec": [
+        "/usr/bin/mousepad"
+      ],
+      "desktop_files": [
+        "org.xfce.mousepad.desktop"
+      ],
+      "icon": "org.xfce.mousepad",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "kwrite": {
+      "name": "KWrite",
+      "summary": "Lightweight offline KDE text editor with syntax highlighting.",
+      "category": "Dev & Audit",
+      "type": "desktop",
+      "apt_packages": [
+        "kwrite"
+      ],
+      "exec": [
+        "/usr/bin/kwrite"
+      ],
+      "desktop_files": [
+        "org.kde.kwrite.desktop"
+      ],
+      "icon": "kwrite",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "pluma": {
+      "name": "Pluma",
+      "summary": "Clean offline GTK text editor with tabs and syntax highlighting.",
+      "category": "Dev & Audit",
+      "type": "desktop",
+      "apt_packages": [
+        "pluma"
+      ],
+      "exec": [
+        "/usr/bin/pluma"
+      ],
+      "desktop_files": [
+        "pluma.desktop"
+      ],
+      "icon": "accessories-text-editor",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "qgit": {
+      "name": "QGit",
+      "summary": "Fast offline Qt Git repository browser for auditing commit trees and diffs.",
+      "category": "Dev & Audit",
+      "type": "desktop",
+      "apt_packages": [
+        "qgit"
+      ],
+      "exec": [
+        "/usr/bin/qgit"
+      ],
+      "desktop_files": [
+        "qgit.desktop"
+      ],
+      "icon": "qgit",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "git-gui": {
+      "name": "Git GUI",
+      "summary": "Lightweight offline graphical Git tool for staging hunks and reviewing commits.",
+      "category": "Dev & Audit",
+      "type": "desktop",
+      "apt_packages": [
+        "git-gui"
+      ],
+      "exec": [
+        "/usr/bin/git",
+        "gui"
+      ],
+      "desktop_files": [],
+      "icon": "git",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "bless": {
+      "name": "Bless",
+      "summary": "Full-featured offline hex editor for inspecting large binaries and blobs.",
+      "category": "Dev & Audit",
+      "type": "desktop",
+      "apt_packages": [
+        "bless"
+      ],
+      "exec": [
+        "/usr/bin/bless"
+      ],
+      "desktop_files": [
+        "bless.desktop"
+      ],
+      "icon": "bless",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "wxhexeditor": {
+      "name": "wxHexEditor",
+      "summary": "Offline hex editor built for huge files, firmware dumps, and disk images.",
+      "category": "Dev & Audit",
+      "type": "desktop",
+      "apt_packages": [
+        "wxhexeditor"
+      ],
+      "exec": [
+        "/usr/bin/wxHexEditor"
+      ],
+      "desktop_files": [
+        "wxHexEditor.desktop"
+      ],
+      "icon": "wxHexEditor",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "d-feet": {
+      "name": "D-Feet",
+      "summary": "Offline D-Bus debugger and inspector for auditing Linux IPC surfaces.",
+      "category": "Dev & Audit",
+      "type": "desktop",
+      "apt_packages": [
+        "d-feet"
+      ],
+      "exec": [
+        "/usr/bin/d-feet"
+      ],
+      "desktop_files": [
+        "org.gnome.dfeet.desktop"
+      ],
+      "icon": "org.gnome.dfeet",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "tkdiff": {
+      "name": "TkDiff",
+      "summary": "Minimalist offline side-by-side visual diff viewer for quick audits.",
+      "category": "Dev & Audit",
+      "type": "desktop",
+      "apt_packages": [
+        "tkdiff"
+      ],
+      "exec": [
+        "/usr/bin/tkdiff"
+      ],
+      "desktop_files": [],
+      "icon": "text-x-patch",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "xxdiff": {
+      "name": "xxdiff",
+      "summary": "Fast offline 2-way and 3-way graphical file and directory diff tool.",
+      "category": "Dev & Audit",
+      "type": "desktop",
+      "apt_packages": [
+        "xxdiff"
+      ],
+      "exec": [
+        "/usr/bin/xxdiff"
+      ],
+      "desktop_files": [],
+      "icon": "text-x-patch",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "kdbg": {
+      "name": "KDbg",
+      "summary": "Offline KDE graphical debugger frontend for GDB.",
+      "category": "Dev & Audit",
+      "type": "desktop",
+      "apt_packages": [
+        "kdbg"
+      ],
+      "exec": [
+        "/usr/bin/kdbg"
+      ],
+      "desktop_files": [
+        "kdbg.desktop"
+      ],
+      "icon": "kdbg",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "umbrello": {
+      "name": "Umbrello",
+      "summary": "Offline UML diagrammer for software architecture and threat modeling.",
+      "category": "Dev & Audit",
+      "type": "desktop",
+      "apt_packages": [
+        "umbrello"
+      ],
+      "exec": [
+        "/usr/bin/umbrello5"
+      ],
+      "desktop_files": [
+        "org.kde.umbrello.desktop"
+      ],
+      "icon": "umbrello",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "xdot": {
+      "name": "xdot",
+      "summary": "Interactive offline viewer for Graphviz DOT dependency and network graphs.",
+      "category": "Dev & Audit",
+      "type": "desktop",
+      "apt_packages": [
+        "xdot"
+      ],
+      "exec": [
+        "/usr/bin/xdot"
+      ],
+      "desktop_files": [],
+      "icon": "applications-graphics",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "devhelp": {
+      "name": "Devhelp",
+      "summary": "Offline developer API documentation browser for GTK and Linux libraries.",
+      "category": "Dev & Audit",
+      "type": "desktop",
+      "apt_packages": [
+        "devhelp"
+      ],
+      "exec": [
+        "/usr/bin/devhelp"
+      ],
+      "desktop_files": [
+        "org.gnome.Devhelp.desktop"
+      ],
+      "icon": "org.gnome.Devhelp",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "eric": {
+      "name": "Eric Python IDE",
+      "summary": "Full-featured offline Python IDE with integrated debugger and project tools.",
+      "category": "Dev & Audit",
+      "type": "desktop",
+      "apt_packages": [
+        "eric"
+      ],
+      "exec": [
+        "/usr/bin/eric7"
+      ],
+      "desktop_files": [
+        "eric7.desktop"
+      ],
+      "icon": "eric",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "mypaint": {
+      "name": "MyPaint",
+      "summary": "Distraction-free offline digital painting app with an infinite canvas.",
+      "category": "Creative",
+      "type": "desktop",
+      "apt_packages": [
+        "mypaint"
+      ],
+      "exec": [
+        "/usr/bin/mypaint"
+      ],
+      "desktop_files": [
+        "mypaint.desktop"
+      ],
+      "icon": "mypaint",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": true
+    },
+    "synfigstudio": {
+      "name": "Synfig Studio",
+      "summary": "Offline 2D vector animation studio for motion graphics.",
+      "category": "Creative",
+      "type": "desktop",
+      "apt_packages": [
+        "synfigstudio"
+      ],
+      "exec": [
+        "/usr/bin/synfigstudio"
+      ],
+      "desktop_files": [
+        "synfigstudio.desktop"
+      ],
+      "icon": "synfig_icon",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": true
+    },
+    "musescore": {
+      "name": "MuseScore",
+      "summary": "Offline sheet music notation, composition, and MIDI playback studio.",
+      "category": "Creative",
+      "type": "desktop",
+      "apt_packages": [
+        "musescore"
+      ],
+      "exec": [
+        "/usr/bin/mscore"
+      ],
+      "desktop_files": [
+        "mscore.desktop"
+      ],
+      "icon": "mscore",
+      "net_mode": "none",
+      "gui": true,
+      "audio": true,
+      "gpu": false
+    },
+    "hugin": {
+      "name": "Hugin",
+      "summary": "Offline panorama photo stitcher and lens distortion toolkit.",
+      "category": "Creative",
+      "type": "desktop",
+      "apt_packages": [
+        "hugin"
+      ],
+      "exec": [
+        "/usr/bin/hugin"
+      ],
+      "desktop_files": [
+        "hugin.desktop"
+      ],
+      "icon": "hugin",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": true
+    },
+    "clementine": {
+      "name": "Clementine",
+      "summary": "Offline music player and local audio library organizer.",
+      "category": "Media",
+      "type": "desktop",
+      "apt_packages": [
+        "clementine"
+      ],
+      "exec": [
+        "/usr/bin/clementine"
+      ],
+      "desktop_files": [
+        "org.clementine_player.Clementine.desktop"
+      ],
+      "icon": "clementine",
+      "net_mode": "none",
+      "gui": true,
+      "audio": true,
+      "gpu": false
+    },
+    "quodlibet": {
+      "name": "Quod Libet",
+      "summary": "Offline audio player and tagger built to handle massive music libraries.",
+      "category": "Media",
+      "type": "desktop",
+      "apt_packages": [
+        "quodlibet"
+      ],
+      "exec": [
+        "/usr/bin/quodlibet"
+      ],
+      "desktop_files": [
+        "io.github.quodlibet.QuodLibet.desktop"
+      ],
+      "icon": "io.github.quodlibet.QuodLibet",
+      "net_mode": "none",
+      "gui": true,
+      "audio": true,
+      "gpu": false
+    },
+    "easytag": {
+      "name": "EasyTAG",
+      "summary": "Offline batch audio metadata and ID3/FLAC/Vorbis tag editor.",
+      "category": "Media",
+      "type": "desktop",
+      "apt_packages": [
+        "easytag"
+      ],
+      "exec": [
+        "/usr/bin/easytag"
+      ],
+      "desktop_files": [
+        "org.gnome.EasyTAG.desktop"
+      ],
+      "icon": "org.gnome.EasyTAG",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "eog": {
+      "name": "Eye of GNOME",
+      "summary": "Fast, minimalist offline image viewer.",
+      "category": "Media",
+      "type": "desktop",
+      "apt_packages": [
+        "eog"
+      ],
+      "exec": [
+        "/usr/bin/eog"
+      ],
+      "desktop_files": [
+        "org.gnome.eog.desktop"
+      ],
+      "icon": "org.gnome.eog",
+      "net_mode": "none",
       "gui": true,
       "audio": false,
       "gpu": false
@@ -67,6 +2985,156 @@
       "socket_path": "/run/agora-services/demo.sock",
       "systemd_unit": "nginx.service",
       "icon": "network-server",
+      "net_mode": "published-service",
+      "gui": false,
+      "audio": false,
+      "gpu": false
+    },
+    "agora-paste": {
+      "name": "Agora Paste",
+      "summary": "RAM-only, zero-JS Pastebin with TTL expiration and burn-after-read over paste.sock.",
+      "category": "Services",
+      "type": "published-service",
+      "apt_packages": [],
+      "service_slug": "paste",
+      "socket_path": "/run/agora-services/paste.sock",
+      "systemd_unit": "agora-paste.service",
+      "icon": "text-x-generic",
+      "net_mode": "published-service",
+      "gui": false,
+      "audio": false,
+      "gpu": false
+    },
+    "agora-drop": {
+      "name": "Agora Drop",
+      "summary": "Zero-JS anonymous file dead-drop (upload-only inbox + optional public outbox) over drop.sock.",
+      "category": "Services",
+      "type": "published-service",
+      "apt_packages": [],
+      "service_slug": "drop",
+      "socket_path": "/run/agora-services/drop.sock",
+      "systemd_unit": "agora-drop.service",
+      "icon": "folder-download",
+      "net_mode": "published-service",
+      "gui": false,
+      "audio": false,
+      "gpu": false
+    },
+    "agora-board": {
+      "name": "Agora Board",
+      "summary": "Zero-JS community bulletin & barter board backed by SQLite over board.sock.",
+      "category": "Services",
+      "type": "published-service",
+      "apt_packages": [],
+      "service_slug": "board",
+      "socket_path": "/run/agora-services/board.sock",
+      "systemd_unit": "agora-board.service",
+      "icon": "internet-news-reader",
+      "net_mode": "published-service",
+      "gui": false,
+      "audio": false,
+      "gpu": false
+    },
+    "agora-card": {
+      "name": "Agora Node Card",
+      "summary": "Zero-JS public node landing page & live Published Services directory over card.sock.",
+      "category": "Services",
+      "type": "published-service",
+      "apt_packages": [],
+      "service_slug": "card",
+      "socket_path": "/run/agora-services/card.sock",
+      "systemd_unit": "agora-card.service",
+      "icon": "contact-new",
+      "net_mode": "published-service",
+      "gui": false,
+      "audio": false,
+      "gpu": false
+    },
+    "agora-blog": {
+      "name": "Agora Blog",
+      "summary": "Zero-JS flat-file Markdown blog & Atom feed (/feed.xml) over blog.sock.",
+      "category": "Services",
+      "type": "published-service",
+      "apt_packages": [],
+      "service_slug": "blog",
+      "socket_path": "/run/agora-services/blog.sock",
+      "systemd_unit": "agora-blog.service",
+      "icon": "accessories-text-editor",
+      "net_mode": "published-service",
+      "gui": false,
+      "audio": false,
+      "gpu": false
+    },
+    "agora-gallery": {
+      "name": "Agora Gallery",
+      "summary": "Zero-JS CSS grid image gallery for artwork, photos, and media over gallery.sock.",
+      "category": "Services",
+      "type": "published-service",
+      "apt_packages": [],
+      "service_slug": "gallery",
+      "socket_path": "/run/agora-services/gallery.sock",
+      "systemd_unit": "agora-gallery.service",
+      "icon": "image-x-generic",
+      "net_mode": "published-service",
+      "gui": false,
+      "audio": false,
+      "gpu": false
+    },
+    "agora-wiki": {
+      "name": "Agora Wiki",
+      "summary": "Zero-JS Markdown wiki with [[WikiLinks]] and revision history over wiki.sock.",
+      "category": "Services",
+      "type": "published-service",
+      "apt_packages": [],
+      "service_slug": "wiki",
+      "socket_path": "/run/agora-services/wiki.sock",
+      "systemd_unit": "agora-wiki.service",
+      "icon": "accessories-dictionary",
+      "net_mode": "published-service",
+      "gui": false,
+      "audio": false,
+      "gpu": false
+    },
+    "agora-poll": {
+      "name": "Agora Poll",
+      "summary": "Zero-JS anonymous consensus polls with pure-CSS live result bars over poll.sock.",
+      "category": "Services",
+      "type": "published-service",
+      "apt_packages": [],
+      "service_slug": "poll",
+      "socket_path": "/run/agora-services/poll.sock",
+      "systemd_unit": "agora-poll.service",
+      "icon": "view-statistics",
+      "net_mode": "published-service",
+      "gui": false,
+      "audio": false,
+      "gpu": false
+    },
+    "agora-git": {
+      "name": "Agora Git",
+      "summary": "Zero-JS, read-only cgit-style viewer for local Git repos, commits, and diffs over git.sock.",
+      "category": "Services",
+      "type": "published-service",
+      "apt_packages": [],
+      "service_slug": "git",
+      "socket_path": "/run/agora-services/git.sock",
+      "systemd_unit": "agora-git.service",
+      "icon": "git",
+      "net_mode": "published-service",
+      "gui": false,
+      "audio": false,
+      "gpu": false
+    },
+    "agora-bookmarks": {
+      "name": "Agora Bookmarks",
+      "summary": "Zero-JS curated linkroll & agora:// / .onion peer directory with tags over links.sock.",
+      "category": "Services",
+      "type": "published-service",
+      "apt_packages": [],
+      "service_slug": "links",
+      "socket_path": "/run/agora-services/links.sock",
+      "systemd_unit": "agora-bookmarks.service",
+      "icon": "user-bookmarks",
       "net_mode": "published-service",
       "gui": false,
       "audio": false,
