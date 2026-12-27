@@ -2,11 +2,22 @@
 
 **Your computer. Your data. Your server. Your internet.**
 
-Agora OS is a sovereign, privacy-focused, Debian-based Linux operating system designed around a simple premise: the internet should live on people's desks, not inside corporate data centers. Built on a lean Debian 13 (Trixie) base with a `trixie-backports` hardware-enablement kernel and the Cinnamon desktop, Agora OS pairs **strict multi-layer host-level network isolation** with a native, tracker-free, cryptographically authenticated peer-to-peer ecosystem—and now a **general-purpose, air-gapped Service Publisher** with **Tor v3 `.onion` mirroring**, a **Portal GUI for Published Services**, and a standalone **`bubblewrap`-sandboxed `Agora-Store`**.
+Agora OS is a sovereign, privacy-focused, Debian-based Linux operating system designed around a simple premise: the internet should live on people's desks, not inside corporate data centers. Built on a lean Debian 13 (Trixie) base with a `trixie-backports` hardware-enablement kernel and the Cinnamon desktop, Agora OS pairs **strict multi-layer host-level network isolation** with a native, tracker-free, cryptographically authenticated peer-to-peer ecosystem—and now a **general-purpose, air-gapped Service Publisher** with **Tor v3 `.onion` mirroring**, **11 zero-TCP Published Services**, a **Portal GUI for Published Services**, and a standalone **`bubblewrap`-sandboxed `Agora-Store` featuring 150 curated desktop applications**.
 
-> **New Release Available — Agora OS `v0.03.2-prebeta` is OUT NOW.**
+> **Rapid Development & Daily Updates — Check Back Regularly!**
 >
-> `v0.03.2-prebeta` is the largest architectural leap since Agora OS launched, superseding `v0.01.1-prebeta`, `v0.02`, and `v0.03-prebeta`. It introduces:
+> Agora OS is currently in active, rapid pre-beta development with new features, services, and hardening improvements being pushed **daily**. Users, testers, and security auditors are encouraged to **check back regularly** for the latest release so you can test new capabilities, verify fixes, and take the latest sovereign tools for a spin.
+
+> **Latest Release — Agora OS `v0.03.3-prebeta` (Appended Updates)**
+>
+> **`v0.03.3-prebeta` (Latest — Store Expansion & Sovereign Web Service Stack):**
+> 1. **Massive `Agora-Store` Expansion (150 Curated Sandboxed Desktop Apps + 11 Published Services = 161 Total Entries):** Expanded `store/catalog.json` from its 5-item seed to a full **150-app Debian Trixie FOSS catalog** spanning **Security**, **Creative**, **Media**, **Network**, and **Dev & Audit**—every single app pre-configured with `bubblewrap` (`bwrap`) isolation, per-app `$HOME`, `DBusActivatable=false` menu overrides, and strict network separation (`none` for offline creation/auditing/security; `agora-ns` strictly for clearnet/P2P comms and transfers).
+> 2. **10 New Custom Zero-TCP Published Services (`/opt/agora/services/`):** Built a complete, stdlib-only, zero-JS sovereign web stack bound exclusively to `/run/agora-services/*.sock` under `PrivateNetwork=yes` and `ProtectSystem=strict`: **`agora-paste`** (RAM-only Pastebin with burn-after-read), **`agora-drop`** (anonymous file dead-drop + public outbox), **`agora-board`** (SQLite bulletin & barter board), **`agora-card`** (live public node card & directory), **`agora-blog`** (flat-file Markdown blog + Atom `/feed.xml`), **`agora-gallery`** (CSS grid image gallery), **`agora-wiki`** (Markdown wiki with `[[WikiLinks]]` & revision history), **`agora-poll`** (anonymous consensus polls with pure-CSS result bars), **`agora-git`** (read-only `cgit`-style repo/commit/diff viewer), and **`agora-bookmarks`** (curated `agora://` / `.onion` / web linkroll).
+> 3. **Key-Loader Self-Healing & Golden-Wipe Hardening:** Hardened `load_or_create_key()` in `agora_daemon.py` (atomic temp-file writes + automatic quarantine of 0-byte/corrupt keys), added a systemd `ExecStartPre` key-guard drop-in, and updated `agora-golden-wipe.sh` to cleanly disable and scrub all 11 Published Services before golden-image export.
+>
+> ---
+>
+> **Recent Milestone Updates (`v0.03-prebeta` → `v0.03.2-prebeta`):**
 > 1. **Air-Gapped Service Publisher (`agora/svc/1`):** Host full Nginx, Node.js, Python, Go, or database-backed web applications completely offline in the host namespace over Unix sockets (`/run/agora-services/<slug>.sock`), tunneled natively over end-to-end encrypted `iroh` QUIC and rendered inside Agora Portal with per-service `127.0.0.1:<port>` origin isolation.
 > 2. **Zero-Bloat, GPG-Verified Caged Tor Browser (`agora-connect tor`):** On-demand official Tor Browser download verified against a pinned Tor Browser Developers GPG keyring, foreground-attached inside `agora-ns`, with automatic `ghost-me` profile sanitization on exit.
 > 3. **Debian 13 `trixie-backports` Kernel & Live USB Wi-Fi Hotplug:** Upgraded kernel/firmware stack with `udev` + `systemd` radio sweeping so bare-metal laptops and hotplugged USB Wi-Fi adapters drop straight into `agora-ns` without ever leaking packets in the root namespace.
@@ -17,7 +28,7 @@ Agora OS is a sovereign, privacy-focused, Debian-based Linux operating system de
 >
 > **Screenshots:** Browse 40 live screenshots of Agora OS in the [`/SCREENSHOTS`](SCREENSHOTS/) folder in this repository.
 >
-> **Testing & Auditing:** Spinning up two VMs is optional for quick exploration (first boot includes a pre-loaded `~/Agora/index.html` with community test node tickets), while full P2P and security audits are best run on an isolated dual-VM `.ova` pair. *Security auditors:* please do not attack shared community nodes—import the `.ova` twice and run adversarial tests strictly between your own isolated VMs. See the latest GitHub Release for the split `.ova` image parts (`agora-os-v0.03.2.ova.part-aa` and `part-ab`) and `SHA256SUMS`.
+> **Testing & Auditing:** Spinning up two VMs is optional for quick exploration (first boot includes a pre-loaded `~/Agora/index.html` with community test node tickets), while full P2P and security audits are best run on an isolated dual-VM `.ova` pair. *Security auditors:* please do not attack shared community nodes—import the `.ova` twice and run adversarial tests strictly between your own isolated VMs. See the latest GitHub Release for the split `.ova` image parts and `SHA256SUMS`.
 
 ---
 
@@ -27,10 +38,11 @@ Agora OS is a sovereign, privacy-focused, Debian-based Linux operating system de
 2. [Architecture & Repository Layout](#architecture--repository-layout)
 3. [Technical White Paper: The 5-Layer Hardened Network Cage](#technical-white-paper-the-5-layer-hardened-network-cage)
 4. [Technical White Paper: The Air-Gapped Service Publisher (`agora/svc/1`)](#technical-white-paper-the-air-gapped-service-publisher-agorasvc1)
-5. [Technical White Paper: Zero-Bloat Caged Tor Browser (`agora-connect tor`)](#technical-white-paper-zero-bloat-caged-tor-browser-agora-connect-tor)
-6. [Technical White Paper: `Agora-Store` & `bubblewrap` Application Sandboxing](#technical-white-paper-agora-store--bubblewrap-application-sandboxing)
-7. [Technical White Paper: Tor v3 `.onion` Service Mirroring (`agora-onion`)](#technical-white-paper-tor-v3-onion-service-mirroring-agora-onion)
-8. [Core Subsystems](#core-subsystems)
+5. [Technical Breakdown: Built-In Zero-TCP Published Services (11 Services)](#technical-breakdown-built-in-zero-tcp-published-services-11-services)
+6. [Technical White Paper: Zero-Bloat Caged Tor Browser (`agora-connect tor`)](#technical-white-paper-zero-bloat-caged-tor-browser-agora-connect-tor)
+7. [Technical White Paper: `Agora-Store` & `bubblewrap` Application Sandboxing (Full 150-App Catalog)](#technical-white-paper-agora-store--bubblewrap-application-sandboxing-full-150-app-catalog)
+8. [Technical White Paper: Tor v3 `.onion` Service Mirroring (`agora-onion`)](#technical-white-paper-tor-v3-onion-service-mirroring-agora-onion)
+9. [Core Subsystems](#core-subsystems)
    - [The P2P Daemon (`daemon/agora_daemon.py`)](#1-the-p2p-daemon-daemonagora_daemonpy)
    - [Federated Discovery, Petnames & Blocklist (`indexer/agora_index.py`)](#2-federated-discovery-petnames--blocklist-indexeragora_indexpy)
    - [Async Ed25519 P2P Mail (`mail/agora_mail.py`)](#3-async-ed25519-p2p-mail-mailagora_mailpy)
@@ -42,11 +54,11 @@ Agora OS is a sovereign, privacy-focused, Debian-based Linux operating system de
    - [Encrypted Identity Backup & Restore (`agora-backup` & `portal/backup_dialog.py`)](#9-encrypted-identity-backup--restore-agora-backup--portalbackup_dialogpy)
    - [Modular Agora Portal (`viewer/agora_portal.py` & `viewer/portal/`)](#10-modular-agora-portal-vieweragora_portalpy--viewerportal)
    - [`agora-connect`: The Controlled Clearnet & Tor Gateway](#11-agora-connect-the-controlled-clearnet--tor-gateway)
-9. [Built-In Moderation & Community Safety](#built-in-moderation--community-safety)
-10. [`v0.03.2-prebeta` `.ova` Testing Guide (Single-Node & Dual-VM VirtualBox)](#v0032-prebeta-ova-testing-guide-single-node--dual-vm-virtualbox)
-11. [Development Roadmap](#development-roadmap)
-12. [Documentation & Community](#documentation--community)
-13. [License](#license)
+10. [Built-In Moderation & Community Safety](#built-in-moderation--community-safety)
+11. [`.ova` Testing Guide (Single-Node & Dual-VM VirtualBox)](#ova-testing-guide-single-node--dual-vm-virtualbox)
+12. [Development Roadmap](#development-roadmap)
+13. [Documentation & Community](#documentation--community)
+14. [License](#license)
 
 ---
 
@@ -57,7 +69,7 @@ The modern web has been reduced to a handful of corporate landlords, surveillanc
 ## Agora OS is built on four principles:
 
 1. **Freedom by Default** — Zero cookies, zero telemetry, zero trackers. You own your machine, your Ed25519 identity, and everything you choose to publish.
-2. **Servers on Desks, Not in Data Centers** — Every Agora installation is both a client and a sovereign server. Drop static files or a declarative `[SITE]` into `~/Agora`, or bind a full Nginx/Node/Python/Go web app to `/run/agora-services/<slug>.sock`, and it is live over encrypted peer-to-peer QUIC (and optionally Tor v3 `.onion`)—no hosting bills, no port forwarding, no centralized cloud.
+2. **Servers on Desks, Not in Data Centers** — Every Agora installation is both a client and a sovereign server. Drop static files or a declarative `[SITE]` into `~/Agora`, enable any of the 11 bundled zero-TCP Published Services, or bind your own Nginx/Node/Python/Go web app to `/run/agora-services/<slug>.sock`, and it is live over encrypted peer-to-peer QUIC (and optionally Tor v3 `.onion`)—no hosting bills, no port forwarding, no centralized cloud.
 3. **Built on Trust, Community & Accountability** — Anonymity isn't the only way to build a free web, though you have caged Tor when you need it. Agoranet is built for real people, independent creators, and local communities where every host retains full moderation authority over what they serve and index—without relying on centralized censors.
 4. **Compartmentalized by Design** — Freedom shouldn't come at the cost of security. Your personal desktop, installed `Agora-Store` apps, and hosted web applications stay strictly off the grid in a loopback-only root namespace or per-app `bubblewrap` sandboxes; all external network activity happens inside a hardened, unprivileged isolation cage (`agora-ns`) that fails closed at every layer.
 
@@ -69,16 +81,19 @@ Agora OS is built modularly on top of a minimal Debian 13 (Trixie) + `trixie-bac
 
 ```text
 agora-os/
-├── sandbox/    # 5-layer network isolation, privileged wrappers, Polkit policies & launchers:
+├── sandbox/    # 5-layer network isolation, privileged wrappers, Polkit policies, systemd units & launchers:
 │               #   - Root loopback cage (agora-root-cage.nft) & agora-ns firewall (agora-ns.nft)
 │               #   - Pre-DHCP cage setup (agora-setup-cage.sh) & multi-NIC/wiphy hotplug sweeper (agora-sweep-nics.sh)
 │               #   - Process-scoped egress gateway (agora-connect, incl. store-bwrap) + GPG-verified Tor (agora-tor-session)
 │               #   - Caged Wi-Fi helper (agora-wifi), BYO WireGuard VPN helper (agora-vpn), dhcpcd.exit-hook
 │               #   - Service Publisher CLI (agora-publish), tmpfiles.d/agora-services.conf, 20-services.conf drop-in
+│               #   - Hardened systemd units for all 10 custom Published Services (agora-*.service)
 │               #   - Tor v3 .onion mirror (agora-onion, agora-onion.service, agora-onion.sudoers)
 │               #   - Encrypted identity backup (agora-backup, org.agora.backup.policy)
 │               #   - Agora-Store runtime (agora-launch, agora-store, agora-store-ctl, org.agora.store.policy, agora-store.desktop)
-├── store/      # Standalone PyQt6 Agora-Store (agora_store.py), root-owned catalog (catalog.json), custom SVG icon
+├── services/   # 10 zero-JS, stdlib-only, Unix-socket Published Services (agora_paste, agora_drop, agora_board,
+│               #   agora_card, agora_blog, agora_gallery, agora_wiki, agora_poll, agora_git, agora_bookmarks)
+├── store/      # Standalone PyQt6 Agora-Store (agora_store.py), root-owned 161-entry catalog (catalog.json), custom SVG icon
 ├── daemon/     # Python 3.13 + iroh 1.2.0 dual-ALPN QUIC daemon (agora_daemon.py), raw QUIC service
 │               #   tunneling engine (agora_services.py, ALPN agora/svc/1 + svc-bridge.sock), and CLI (agora_ctl.py)
 ├── indexer/    # Directory manifest watcher, SQLite FTS5 federated/scoped/live search,
@@ -140,6 +155,7 @@ Upgraded in **`v0.03`** with the Debian 13 **`trixie-backports`** kernel, update
 - **Capabilities & Syscalls:** Empty `CapabilityBoundingSet=` and `AmbientCapabilities=`, `NoNewPrivileges=true`, `SystemCallArchitectures=native`, `RestrictSUIDSGID=true`, `RestrictRealtime=true`, `LockPersonality=true`.
 - **Address Families & Namespaces:** `RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK`, `RestrictNamespaces=true`.
 - **Filesystem & Service Boundary Drop-In (`/etc/systemd/system/agora-daemon.service.d/20-services.conf`):** `ProtectSystem=strict`, `ProtectHome=read-only`, `PrivateTmp=true`, `ProtectKernelTunables=true`, `ProtectKernelModules=true`, `ProtectKernelLogs=true`, `ProtectControlGroups=true`, `ProtectClock=true`, `UMask=0027`, `SupplementaryGroups=agora-svc`, and explicit `ReadWritePaths=/run/agora /run/agora-services /var/lib/agora/node /var/lib/agora/mail /var/lib/agora/sites /var/lib/agora/services`.
+- **Key-Guard Drop-In (`/etc/systemd/system/agora-daemon.service.d/key-guard.conf`):** Ensures `/var/lib/agora/node` ownership and removes any 0-byte `secret.key` before Python starts, paired with atomic key generation in `load_or_create_key()`.
 - **Exposure Score:** `systemd-analyze security agora-daemon.service` reports **`3.3 OK`** (with `secret.key` locked at `0600`).
 
 ---
@@ -148,15 +164,15 @@ Upgraded in **`v0.03`** with the Debian 13 **`trixie-backports`** kernel, update
 
 While Agora OS's `[SITE]` engine (`sites/agora_sites.py`) makes single-folder static+SQLite forums and stores effortless, real communities and developers also want to host full-stack web applications—custom marketplaces, Nginx frontends, Django/Flask/FastAPI backends, Node.js apps, Go binaries, or WebSocket tools—without punching holes in the network cage or paying cloud landlords.
 
-**`v0.03`** introduces the **Agora Service Publisher**, an air-gapped reverse-tunneling architecture that exposes arbitrary Unix-socket web applications directly over Agoranet with **zero clearnet access for the hosted app** and **zero open TCP ports in `agora-ns`**.
+**`v0.03`** introduced the **Agora Service Publisher**, an air-gapped reverse-tunneling architecture that exposes arbitrary Unix-socket web applications directly over Agoranet with **zero clearnet access for the hosted app** and **zero open TCP ports in `agora-ns`**.
 
 ## Architectural Data Flow
 
 ```text
   [ Host Namespace (inet agora_root_cage: lo-only, ZERO clearnet egress) ]
   ┌──────────────────────────────────────────────────────────────────────┐
-  │  Hosted Web App (nginx-light / Node / Gunicorn / Uvicorn / Go)       │
-  │  Runs as www-data (member of `agora-svc` ONLY — NEVER `agora`)       │
+  │  Hosted Web App (Agora Services / nginx-light / Node / Python / Go)  │
+  │  Runs with PrivateNetwork=yes or as www-data (group `agora-svc`)     │
   │  Binds strictly to:  /run/agora-services/<slug>.sock  (0660)         │
   └───────────────────────────────▲──────────────────────────────────────┘
                                   │  Local Unix Domain Socket
@@ -185,8 +201,8 @@ While Agora OS's `[SITE]` engine (`sites/agora_sites.py`) makes single-folder st
 
 ## Five Security & Engineering Properties
 
-1. **Air-Gapped App Containment:** Web apps run strictly in the **host namespace** under `inet agora_root_cage`. Even if a hosted web server suffers a critical Remote Code Execution (RCE) vulnerability, the compromised process has **no external network stack**—it cannot exfiltrate data to the clearnet, download second-stage payloads, or open reverse shells.
-2. **Least-Privilege `agora-svc` Privilege Separation:** Sensitive daemon assets (`/var/lib/agora/node/secret.key`, `/var/lib/agora/mail/`, `/var/lib/agora/sites/`, `/run/agora/daemon.sock`) are accessible to group `agora`. Hosted web servers (such as `www-data`) are **never** added to `agora`; they join only the dedicated `agora-svc` group. `/run/agora-services` is created on boot via `/etc/tmpfiles.d/agora-services.conf` with mode **`3770 root:agora-svc`** (setgid so new sockets inherit `agora-svc`; sticky bit so one hosted app cannot unlink another app's socket).
+1. **Air-Gapped App Containment:** Web apps run strictly in the **host namespace** under `inet agora_root_cage` (and Agora's built-in Python services additionally enforce `PrivateNetwork=yes` at the systemd unit level). Even if a hosted web server suffers a critical Remote Code Execution (RCE) vulnerability, the compromised process has **no external network stack**—it cannot exfiltrate data to the clearnet, download second-stage payloads, or open reverse shells.
+2. **Least-Privilege `agora-svc` Privilege Separation:** Sensitive daemon assets (`/var/lib/agora/node/secret.key`, `/var/lib/agora/mail/`, `/var/lib/agora/sites/`, `/run/agora/daemon.sock`) are accessible to group `agora`. Hosted third-party web servers (such as `www-data`) are **never** added to `agora`; they join only the dedicated `agora-svc` group. `/run/agora-services` is created on boot via `/etc/tmpfiles.d/agora-services.conf` with mode **`3770 root:agora-svc`** (setgid so new sockets inherit `agora-svc`; sticky bit so one hosted app cannot unlink another app's socket).
 3. **Raw QUIC Byte Splicing (`ALPN = b"agora/svc/1"`):** Rather than base64-encoding HTTP payloads inside JSON RPCs, `agora/svc/1` negotiates a dedicated QUIC connection, exchanges a single-line JSON handshake (`{"service":"<slug>"}\n` → `{"ok":true}\n`, max 2048 bytes, 10s timeout), validates the slug (`^[a-z0-9][a-z0-9-]{0,47}$`) and socket path (rejecting symlinks and any path outside `/run/agora-services/<slug>.sock`), enforces the peer blocklist and `quic_enabled` state (including on `self` tickets), and splices raw bytes bidirectionally in 64 KB chunks (`300s` idle timeout, preserving pipelined remainder bytes and half-closes). That provides native **HTTP/1.1, keep-alive, streaming media, file uploads, Server-Sent Events (SSE), and WebSockets** over encrypted QUIC.
 4. **Per-Service `127.0.0.1:<port>` Browser Origin Isolation (`portal/service_proxy.py`):** Mounting remote services under a shared subpath (e.g., `/svc/<peer>/<slug>/`) breaks hardcoded root paths (`/static/app.js`, `/api/login`) and leaks cookies/`localStorage` across peers. Instead, `ServiceProxyManager` binds an ephemeral `127.0.0.1:<port>` listener for each active `(ticket, slug)` session:
    - Preserves `AgoraWebPage.acceptNavigationRequest`'s strict `url.host() == "127.0.0.1"` guard.
@@ -201,23 +217,63 @@ Most self-contained web apps (Nginx static/reverse-proxy sites, Django, Flask, F
 - **No external clearnet CDNs:** Apps must bundle their own JS/CSS/fonts locally—assets fetched from external clearnet CDNs (Google Fonts, Cloudflare, S3) are blocked by the host cage.
 - **Reverse-proxy HTTP mode:** Apps that force `http://` → `https://` redirects should enable their standard "behind reverse proxy" setting (identical to hosting behind Nginx or Tor Onion Services), since transport encryption is already handled end-to-end by `iroh` QUIC TLS 1.3 or Tor v3.
 
-## Quick Publishing Example (`agora-publish` + `nginx-light`)
+---
 
-```bash
-# 1. Bind an air-gapped server in the host namespace to /run/agora-services/demo.sock
-#    (www-data in group agora-svc ONLY — zero TCP listen directives in Nginx)
-#    listen unix:/run/agora-services/demo.sock;
+# Technical Breakdown: Built-In Zero-TCP Published Services (11 Services)
 
-# 2. Register and verify via CLI (no sudo required)
-agora-publish add demo --title "Agora Demo Service" --description "Air-gapped Nginx over QUIC"
-agora-publish list
-agora-publish probe demo --ticket local
-agora-publish probe demo --ticket self
+New in **`v0.03.3-prebeta`**, Agora OS ships **10 custom, single-file, stdlib-only Python Published Services** alongside `demo-service` (**11 total**). Every custom service is **zero-JavaScript**, renders cleanly in both **Agora Portal** (`agora://service/...`) and **Tor Browser** (`.onion`), enforces strict Content Security Policy headers (`default-src 'none'`), and runs under hardened systemd units (`PrivateNetwork=yes`, `NoNewPrivileges=yes`, `ProtectSystem=strict`, `ProtectHome=yes`, `PrivateTmp=yes`) with **zero open TCP ports**.
 
-# 3. Open natively in Agora Portal
-#    Directory view:  agora://services/local   (or agora://services/<alias-or-ticket>)
-#    Direct app URL:  agora://service/local/demo  (or agora://service/<alias-or-ticket>/demo)
-```
+## Complete Built-In Services Matrix
+
+| Service ID | Slug / Socket | Systemd Unit | Storage / Data Directory | What It Does |
+| :--- | :--- | :--- | :--- | :--- |
+| `demo-service` | `demo` (`demo.sock`) | `nginx.service` | Static Nginx root | Bundled zero-TCP reference static service. |
+| `agora-paste` | `paste` (`paste.sock`) | `agora-paste.service` | **RAM-only** (ephemeral) | Minimalist Pastebin (256 KB max, 200 pastes) with TTL (`10m`/`1h`/`24h`/`7d`), safe POST-triggered burn-after-read, and `/raw/<id>` endpoint. |
+| `agora-drop` | `drop` (`drop.sock`) | `agora-drop.service` | `/var/lib/agora/drop/{inbox,outbox}` | Anonymous file dead-drop: upload-only quarantine inbox (16 MB/file, 256 MB cap, SHA-256 receipt, optional note) + optional public downloadable outbox. |
+| `agora-board` | `board` (`board.sock`) | `agora-board.service` | `/var/lib/agora/board/board.db` | Community bulletin & barter board (`General`, `Barter / Trade`, `Services`, `Events`, `Wanted`) with threaded replies (200 threads, 50 replies/thread). |
+| `agora-card` | `card` (`card.sock`) | `agora-card.service` | Read-only (`/var/lib/agora/node/profile.json`) | Public node landing page & live directory displaying your handle, bio, active public services, and `.onion` mirrors (only when enabled). |
+| `agora-blog` | `blog` (`blog.sock`) | `agora-blog.service` | `/var/lib/agora/blog/` (read-only daemon) | Flat-file Markdown/text blog with `#tag` filtering and a native `/feed.xml` Atom feed. |
+| `agora-gallery` | `gallery` (`gallery.sock`) | `agora-gallery.service` | `/var/lib/agora/gallery/` (read-only daemon) | Responsive zero-JS CSS grid gallery for `.png`, `.jpg`, `.jpeg`, `.webp`, and `.gif` (20 MB cap; `.svg` excluded by design) with Prev/Next viewer. |
+| `agora-wiki` | `wiki` (`wiki.sock`) | `agora-wiki.service` | `/var/lib/agora/wiki/wiki.db` | Markdown wiki supporting `[[WikiLinks]]`, up to 500 pages (64 KB/page), and immutable revision history (50 revisions/page). |
+| `agora-poll` | `poll` (`poll.sock`) | `agora-poll.service` | `/var/lib/agora/poll/poll.db` | Anonymous consensus polls (2–10 options, 100 active polls) with live percentages rendered using pure CSS bars. |
+| `agora-git` | `git` (`git.sock`) | `agora-git.service` | `/var/lib/agora/git/` (read-only daemon) | Ultra-lightweight `cgit`-style web viewer for browsing local Git repositories, commit logs, colorized diffs, and file trees/blobs (512 KB cap). |
+| `agora-bookmarks` | `links` (`links.sock`) | `agora-bookmarks.service` | `/var/lib/agora/bookmarks/bookmarks.db` | Curated linkroll & peer directory (500 entries) with `#tag` filtering, search, and protocol badges (`AGORA`, `.ONION`, `WEB`; blocks `javascript:`/`data:`). |
+
+## How to Enable, Use & Publish Services
+
+### 1. Enable a Service (GUI or CLI)
+- **Via Agora-Store (Recommended):** Open **Agora-Store** from the Cinnamon panel/menu → click the **Services** tab → click **Enable Service** on any service (e.g., `Agora Paste`, `Agora Blog`, `Agora Git`) → click **Probe Health** to verify `HTTP 200`.
+- **Via CLI:**
+  ```bash
+  pkexec /usr/local/sbin/agora-store-ctl install agora-paste
+  agora-publish probe local paste
+  ```
+
+### 2. Browse Locally & Share with Peers
+- Open **Agora Portal** and visit:
+  - **Local Service Directory:** `agora://services/local`
+  - **Direct Service URL:** `agora://service/local/<slug>` (e.g., `agora://service/local/paste`, `agora://service/local/board`, `agora://service/local/card`)
+  - **Remote Peer's Service:** `agora://service/<alias-or-ticket>/<slug>`
+- **Mirror onto Tor v3 `.onion`:** Open **Node → Published Services...** in Agora Portal, toggle **`.onion`** on for any service, and copy the generated `.onion` address (or run `agora-publish set <slug> --onion on && sudo agora-onion sync`).
+
+### 3. Populating Flat-File & Drop-In Services
+Because the `agora` desktop user is in group `agora` (which has group access to `/var/lib/agora/*`), you can publish content directly from the terminal or file manager:
+
+- **Agora Blog (`/var/lib/agora/blog/`):** Drop any `.md` or `.txt` file into `/var/lib/agora/blog/`. Optional header lines at the top of the file set metadata:
+  ```markdown
+  Title: Welcome to My Sovereign Node
+  Date: 2026-12-28
+  Tags: agora, privacy, notes
+
+  First paragraph of your post...
+  ```
+  Subscribers can point any RSS/Atom reader (like **Liferea** or **RSS Guard** from Agora-Store) at `/feed.xml`.
+- **Agora Gallery (`/var/lib/agora/gallery/`):** Copy `.png`, `.jpg`, `.jpeg`, `.webp`, or `.gif` files into `/var/lib/agora/gallery/`. Tip: run them through **Metadata Cleaner** (in Agora-Store) first to strip EXIF/GPS tags.
+- **Agora Drop (`/var/lib/agora/drop/`):**
+  - Visitors upload files into `/var/lib/agora/drop/inbox/` (private quarantine; never served back to the public).
+  - Place any file you want visitors to download into `/var/lib/agora/drop/outbox/`.
+- **Agora Git (`/var/lib/agora/git/`):** Clone a bare repository (`git clone --bare /path/to/repo /var/lib/agora/git/my-project.git`) or copy a working repo into `/var/lib/agora/git/`. It immediately appears at `agora://service/local/git`.
+- **Agora Node Card (`card`):** Automatically reads your handle and bio from **Node → Profile** (`/var/lib/agora/node/profile.json`) and lists all enabled public services.
 
 ---
 
@@ -238,9 +294,9 @@ Agoranet prioritizes sovereignty, low-latency P2P hosting, and host compartmenta
 
 ---
 
-# Technical White Paper: `Agora-Store` & `bubblewrap` Application Sandboxing
+# Technical White Paper: `Agora-Store` & `bubblewrap` Application Sandboxing (Full 150-App Catalog)
 
-New in **`v0.03.2-prebeta`**, **Agora-Store** is a standalone PyQt6 curated software and service manager (PureOS Store style, pinned to the Cinnamon panel and menu) that installs Debian applications and bundled Published Services without dragging in Snap, Flatpak, or PackageKit bloat—while enforcing strict **`bubblewrap` (`bwrap`)** sandboxing and network isolation on every launch.
+Introduced in **`v0.03.2-prebeta`** and expanded in **`v0.03.3-prebeta`** to **150 curated desktop applications + 11 Published Services (161 total entries)**, **Agora-Store** is a standalone PyQt6 software and service manager (PureOS Store style, pinned to the Cinnamon panel and menu) that installs Debian Trixie applications without Snap, Flatpak, or PackageKit bloat—while enforcing strict **`bubblewrap` (`bwrap`)** sandboxing and network isolation on every launch.
 
 ## 1. Four-Component Audit-Friendly Architecture
 1. **Root-Owned Declarative Catalog (`/opt/agora/store/catalog.json`, `0644 root:root`):** The sole source of truth for allowlisted APT packages, executable paths, `.desktop` filenames, systemd service units, and sandbox permissions (`net_mode`, `gui`, `audio`, `gpu`). Both `agora-launch` and `agora-store-ctl` `lstat()` the catalog and refuse to run if it is not a regular file owned by `root` or is group/world-writable.
@@ -260,23 +316,31 @@ New in **`v0.03.2-prebeta`**, **Agora-Store** is a standalone PyQt6 curated soft
    - **`svc-bridge`:** Keeps `bwrap --unshare-net` (zero IP stack) and bind-mounts only `/run/agora/svc-bridge.sock` for Agoranet-native apps.
    - **`published-service`:** Headless zero-TCP Unix-socket service bound to `/run/agora-services/<slug>.sock` and registered in `agora_services`.
 
-## 2. Initial 5-Item Seed Catalog
-| App ID | Category | Network Mode | Sandbox Capabilities |
-| :--- | :--- | :--- | :--- |
-| `keepassxc` | Security | `none` (`--unshare-net`) | Isolated `$HOME`, GUI, offline |
-| `vlc` | Media | `none` (`--unshare-net`) | Isolated `$HOME`, GUI, Audio, GPU/DRI, offline |
-| `qbittorrent` | Network | `agora-ns` | Isolated `$HOME`, GUI, caged via `agora-ns` / VPN |
-| `liferea` | Network | `agora-ns` | Isolated `$HOME`, GUI, caged via `agora-ns` / VPN |
-| `demo-service` | Services | `published-service` | Headless `nginx.service` → `/run/agora-services/demo.sock` + live HTTP probe |
+## 2. Standalone PyQt6 UI (`/opt/agora/store/agora_store.py`)
+Matches Agora Portal's `#121212` / `#35a854` dark theme with category tabs (`All`, `Installed`, `Security`, `Creative`, `Media`, `Network`, `Dev & Audit`, `Services`), live search, per-card sandbox/network badges, non-blocking `QProcess` APT log streaming, optional sandbox profile wiping on uninstall, built-in `Probe Health` checks for Published Services, a custom dark/green SVG icon (`agora-store.svg`), and Cinnamon panel pinning.
 
-## 3. Standalone PyQt6 UI (`/opt/agora/store/agora_store.py`)
-Matches Agora Portal's `#121212` / `#35a854` dark theme with category tabs (`All`, `Installed`, `Security`, `Media`, `Network`, `Services`), live search, per-card sandbox/network badges, non-blocking `QProcess` APT log streaming, optional sandbox profile wiping on uninstall, built-in `Probe Health` checks for Published Services, a custom dark/green SVG icon (`agora-store.svg`), and Cinnamon panel pinning.
+## 3. Complete `Agora-Store` Desktop Catalog (150 Curated Apps)
+
+All **Security**, **Creative**, **Media**, and **Dev & Audit** apps run strictly offline (`net_mode: "none"` via `bwrap --unshare-net`). Only **Network** apps receive caged network access (`net_mode: "agora-ns"`).
+
+- **Security (22 apps — `none` / offline):**
+  `baobab` (Disk Usage Analyzer), `bleachbit` (BleachBit), `clamtk` (ClamTk), `gpa` (GNU Privacy Assistant), `gtkhash` (GtkHash), `keepass2` (KeePass 2), `keepassxc` (KeePassXC), `kgpg` (KGpg), `kleopatra` (Kleopatra), `kwalletmanager` (KWalletManager), `metadata-cleaner` (Metadata Cleaner), `nitrokey-app` (Nitrokey App), `otpclient` (OTPClient), `passwordsafe` (Password Safe), `qdirstat` (QDirStat), `qtpass` (QtPass), `qtqr` (QtQR), `seahorse` (Seahorse), `sirikali` (SiriKali), `sweeper` (Sweeper), `xca` (XCA), `zulucrypt-gui` (zuluCrypt)
+- **Creative (25 apps — `none` / offline):**
+  `ardour` (Ardour), `audacity` (Audacity), `blender` (Blender), `darktable` (darktable), `flameshot` (Flameshot), `fontforge` (FontForge), `gimp` (GIMP), `handbrake` (HandBrake), `hugin` (Hugin), `hydrogen` (Hydrogen), `inkscape` (Inkscape), `kdenlive` (Kdenlive), `krita` (Krita), `libreoffice` (LibreOffice), `lmms` (LMMS), `musescore` (MuseScore), `mypaint` (MyPaint), `obs-studio` (OBS Studio), `openshot-qt` (OpenShot), `pitivi` (Pitivi), `rawtherapee` (RawTherapee), `scribus` (Scribus), `shotcut` (Shotcut), `synfigstudio` (Synfig Studio), `zim` (Zim Desktop Wiki)
+- **Media (19 apps — `none` / offline):**
+  `audacious` (Audacious), `calibre` (Calibre), `celluloid` (Celluloid), `clementine` (Clementine), `easytag` (EasyTAG), `eog` (Eye of GNOME), `evince` (Evince), `foliate` (Foliate), `gthumb` (gThumb), `kid3-qt` (Kid3), `mpv` (mpv), `nomacs` (nomacs), `okular` (Okular), `quodlibet` (Quod Libet), `rhythmbox` (Rhythmbox), `smplayer` (SMPlayer), `soundconverter` (SoundConverter), `strawberry` (Strawberry), `vlc` (VLC Media Player)
+- **Network (38 apps — `agora-ns` / caged):**
+  `akregator` (Akregator), `amule` (aMule), `claws-mail` (Claws Mail), `deluge-gtk` (Deluge), `dino-im` (Dino), `epiphany-browser` (GNOME Web), `evolution` (Evolution), `falkon` (Falkon), `filezilla` (FileZilla), `gajim` (Gajim), `geary` (Geary), `gftp` (gFTP), `hexchat` (HexChat), `jami` (Jami), `kmail` (KMail), `konversation` (Konversation), `krdc` (KRDC), `ktorrent` (KTorrent), `liferea` (Liferea), `linphone-desktop` (Linphone), `mtr` (MTR GTK), `mumble` (Mumble), `nicotine` (Nicotine+), `onionshare` (OnionShare), `pidgin` (Pidgin), `psi-plus` (Psi+), `putty` (PuTTY), `qbittorrent` (qBittorrent), `quassel-client` (Quassel IRC), `remmina` (Remmina), `rssguard` (RSS Guard), `smuxi-frontend-gnome` (Smuxi), `sylpheed` (Sylpheed), `thunderbird` (Thunderbird), `tigervnc-viewer` (TigerVNC Viewer), `transmission-gtk` (Transmission), `trojita` (Trojita), `uget` (uGet)
+- **Dev & Audit (46 apps — `none` / offline):**
+  `bless` (Bless), `bluefish` (Bluefish), `cherrytree` (CherryTree), `codeblocks` (Code::Blocks), `d-feet` (D-Feet), `ddd` (GNU DDD), `devhelp` (Devhelp), `dia` (Dia), `diffuse` (Diffuse), `emacs-gtk` (GNU Emacs), `eric` (Eric Python IDE), `featherpad` (FeatherPad), `geany` (Geany), `ghex` (GHex), `ghostwriter` (ghostwriter), `git-cola` (Git Cola), `git-gui` (Git GUI), `gitg` (gitg), `gitk` (gitk), `glade` (Glade), `kate` (Kate), `kcachegrind` (KCachegrind), `kdbg` (KDbg), `kdevelop` (KDevelop), `kdiff3` (KDiff3), `kompare` (Kompare), `kwrite` (KWrite), `meld` (Meld), `mousepad` (Mousepad), `okteta` (Okteta), `pluma` (Pluma), `qgit` (QGit), `qtcreator` (Qt Creator), `scite` (SciTE), `spyder` (Spyder), `sqlitebrowser` (DB Browser for SQLite), `thonny` (Thonny), `tkdiff` (TkDiff), `umbrello` (Umbrello), `vim-gtk3` (GVim), `wireshark` (Wireshark Offline), `wxhexeditor` (wxHexEditor), `xdot` (xdot), `xxdiff` (xxdiff), `zeal` (Zeal)
+- **Services (11 zero-TCP Published Services — `published-service`):**
+  `demo-service`, `agora-paste`, `agora-drop`, `agora-board`, `agora-card`, `agora-blog`, `agora-gallery`, `agora-wiki`, `agora-poll`, `agora-git`, `agora-bookmarks`
 
 ---
 
 # Technical White Paper: Tor v3 `.onion` Service Mirroring (`agora-onion`)
 
-New in **`v0.03.2-prebeta`**, any air-gapped web application bound to `/run/agora-services/<slug>.sock` can now be mirrored onto the Tor network as a **Tor v3 Onion Service** with a single toggle—without touching the web app or exposing a single TCP port on the host.
+Introduced in **`v0.03.2-prebeta`**, any air-gapped web application bound to `/run/agora-services/<slug>.sock` (including all 11 built-in Published Services) can be mirrored onto the Tor network as a **Tor v3 Onion Service** with a single toggle—without touching the web app or exposing a single TCP port on the host.
 
 1. **Zero-TCP Host Posture Maintained:** Stock `nginx.service` and `tor.service` default units remain masked/disabled on the host so clearnet listeners never start automatically. Tor v3 mirroring runs exclusively through **`agora-onion.service`** inside `agora-ns`, forwarding `HiddenServicePort 80 unix:/run/agora-services/<slug>.sock` directly to the offline host app.
 2. **Narrow Sudoers Boundary (`agora-onion.sudoers`):** Desktop users and Agora Portal invoke `/usr/local/sbin/agora-onion` strictly through an allowlisted NOPASSWD sudoers policy permitting only `sync`, `sync --json`, `status`, `status --json`, and `purge *`.
@@ -288,7 +352,7 @@ New in **`v0.03.2-prebeta`**, any air-gapped web application bound to `/run/agor
 # Core Subsystems
 
 ### 1. The P2P Daemon (`daemon/agora_daemon.py` & `daemon/agora_services.py`)
-- **Dual-ALPN Transport:** `iroh` **1.2.0** over QUIC with persistent Ed25519 `SecretKey` and shareable `EndpointTicket`, serving both **`agora/1`** (JSON RPCs, files, search, mail, chat, `[SITE]` engine, service discovery) and **`agora/svc/1`** (raw bidirectional byte-spliced web service streams).
+- **Dual-ALPN Transport:** `iroh` **1.2.0** over QUIC with persistent Ed25519 `SecretKey` (with self-healing atomic key generation in `load_or_create_key()`) and shareable `EndpointTicket`, serving both **`agora/1`** (JSON RPCs, files, search, mail, chat, `[SITE]` engine, service discovery) and **`agora/svc/1`** (raw bidirectional byte-spliced web service streams).
 - **Pooled Multiplexed QUIC (`PeerConnectionPool` & `ServiceConnectionPool`):** Reuses authenticated QUIC connections per peer with per-peer dial locking, a `120s` idle TTL, and automatic stale-drop retry. Inbound `agora/1` accepts up to 32 concurrent `accept_bi()` streams per session (512 KB cap), while `agora/svc/1` accepts up to 64 concurrent raw streams per session.
 - **Byte-Range Streaming & Access Control:** Exposes `stat`, `get_range`, `peer_stat`, and `peer_get_range` (1 MB chunk cap) with strict `Path.is_relative_to()` sandboxing. Enforces independent **Node Sharing** (`node_online`) and **Chat / Comms** (`chat_online` / DND) toggles plus per-node `all` and `comms` blocklists across both ALPNs.
 - **Dual Unix Socket Bridges:** Exposes `/run/agora/daemon.sock` (JSON control & data IPC) and `/run/agora/svc-bridge.sock` (raw stream proxy bridge into `ServiceConnectionPool` or local `/run/agora-services/*.sock`), both locked to `agora-net:agora 0660`.
@@ -326,20 +390,20 @@ Brings full wireless usability to bare-metal laptops and hotplugged USB dongles 
 - **Backports Hotplug & GUI (`portal/wifi_dialog.py`):** Accessible via **Node → Wi-Fi Networks...** and the system tray menu, backed in `v0.03` by `trixie-backports` drivers/firmware and live `udev` USB radio sweeping.
 
 ### 7. Built-In BYO WireGuard VPN (`agora-vpn` & `portal/vpn_dialog.py`)
-Shipped in `v0.02` and carried into `v0.03.2`, Agora OS includes a native, bring-your-own-config WireGuard manager running strictly inside `agora-ns` (no centralized developer-run VPN exit server—ever):
+Shipped in `v0.02` and carried forward, Agora OS includes a native, bring-your-own-config WireGuard manager running strictly inside `agora-ns` (no centralized developer-run VPN exit server—ever):
 
 - **Hardened Helper (`/usr/local/sbin/agora-vpn`):** Follows the same isolated privilege boundary as `agora-wifi`, storing imported `.conf` profiles under `/var/lib/agora/vpn/` (`0700 root:root`).
 - **Kernel-Level Kill Switch & DNS Leak Guard:** Enforces WireGuard tunnel routing inside `agora-ns`, sets `/run/agora/vpn-active`, and coordinates with `/etc/dhcpcd.exit-hook` + `/run/agora/dhcp-resolv.conf` so routine DHCP renewals cannot overwrite VPN DNS inside `/etc/netns/agora-ns/resolv.conf`.
 - **Portal GUI (`portal/vpn_dialog.py`):** Import, connect, disconnect, and inspect WireGuard tunnels directly from **Node → VPN...** (supports standard `.conf` files from no-logs providers such as Mullvad, IVPN, or Proton, or your own private single-user WireGuard VPS).
 
 ### 8. Portal GUI for Service Publisher (`portal/services_dialog.py`)
-New in **`v0.03.2-prebeta`**, `ServicesDialog` brings full graphical management for local Unix-socket Published Services directly into Agora Portal alongside the `agora-publish` CLI:
+Introduced in **`v0.03.2-prebeta`**, `ServicesDialog` brings full graphical management for local Unix-socket Published Services directly into Agora Portal alongside the `agora-publish` CLI:
 - **Live Monitoring & Status Badges:** Displays every registered service, its `/run/agora-services/<slug>.sock` liveness, `quic_enabled` state, and Tor v3 `.onion` mirroring status.
 - **Transport Controls:** Toggle QUIC and `.onion` publishing per service, add/remove entries, and copy shareable `agora://service/...` or `.onion` addresses in one click.
 - **Built-In HTTP Health Probing:** Runs live HTTP probes straight through `/run/agora/svc-bridge.sock` and displays status codes and round-trip latency inside the dialog.
 
 ### 9. Encrypted Identity Backup & Restore (`agora-backup` & `portal/backup_dialog.py`)
-New in **`v0.03.2-prebeta`**, Agora OS includes Polkit-gated (`org.agora.backup.policy`, `auth_admin`) encrypted backup, inspection, and restoration of your Ed25519 node identity and state via `/usr/local/sbin/agora-backup` and Portal's **`BackupDialog`** (with AST-verified menu registration and fixed vertical layout scrolling).
+Introduced in **`v0.03.2-prebeta`**, Agora OS includes Polkit-gated (`org.agora.backup.policy`, `auth_admin`) encrypted backup, inspection, and restoration of your Ed25519 node identity and state via `/usr/local/sbin/agora-backup` and Portal's **`BackupDialog`** (with AST-verified menu registration and fixed vertical layout scrolling).
 
 ### 10. Modular Agora Portal (`viewer/agora_portal.py` & `viewer/portal/`)
 A dark-mode 3-pane PyQt6 + QtWebEngine desktop hub running completely offline on the host (configured to autostart minimized to the system tray on boot):
@@ -350,8 +414,8 @@ A dark-mode 3-pane PyQt6 + QtWebEngine desktop hub running completely offline on
 | `ipc.py` | Non-blocking Unix socket bridge (`/run/agora/daemon.sock`) with async workers for chunked downloads & metadata checks. |
 | `media_bridge.py` | Ephemeral `127.0.0.1` HTTP 206 media + **`[SITE]` server**. Mints per-site capability tokens locked strictly to `(site_root, ticket_or_local)`, enforces CSP (`connect-src 'self'`), blocks hidden dotfiles, and injects the scoped `window.agora` API. |
 | `service_proxy.py` | Background `asyncio` `ServiceProxyManager` spawning isolated `127.0.0.1:<ephemeral_port>` TCP-to-`/run/agora/svc-bridge.sock` forwarders per active `(ticket, slug)` web service, with full HTTP/1.1 + WebSocket byte splicing and dark-mode `502` fallback pages. |
-| `services_dialog.py` | **New in `v0.03.2`:** Live Service Publisher GUI for monitoring sockets, toggling QUIC / Tor v3 `.onion` mirroring, copying URLs, and probing HTTP health. |
-| `backup_dialog.py` | **New in `v0.03.2`:** Polkit-authenticated encrypted node identity export, inspection, and restore dialog. |
+| `services_dialog.py` | Live Service Publisher GUI for monitoring sockets, toggling QUIC / Tor v3 `.onion` mirroring, copying URLs, and probing HTTP health. |
+| `backup_dialog.py` | Polkit-authenticated encrypted node identity export, inspection, and restore dialog. |
 | `browser_tab.py` | Omnibox (`agora://visit`, `local`, `service`, `services`, `crawl`, `mail`, `chat`, `contact`), petname display, Published Services directory renderer, clickable directory fallback, `[SITE]` auto-detection, loopback-only HTTP navigation guard, peer profile banner, scoped/live QUIC search, and `.agora-meta.json` view-only controls. |
 | `mail_tab.py` | Sortable Inbox/Outbox, editable `Box:` mailbox dropdown (`orders`, `moderation`, etc.), **Delete** with confirmation, 60s auto-refresh, and `#3b82f6` unread badge. |
 | `chat_tab.py` | Hosted/Joined room sidebars, **Host Room** & **Join / Discover** dialogs, HTML-escaped transcript, member actions (**Mail / Save Contact / Block / Kick**), and unread badge. |
@@ -390,11 +454,9 @@ Decentralized networks shouldn't have to choose between corporate censorship and
 
 ---
 
-# `v0.03.2-prebeta` `.ova` Testing Guide (Single-Node & Dual-VM VirtualBox)
+# `.ova` Testing Guide (Single-Node & Dual-VM VirtualBox)
 
-The clean, wiped **`v0.03.2-prebeta`** golden **`.ova`** image is **available now** as two split parts for easy GitHub downloading:
-- `agora-os-v0.03.2.ova.part-aa` (1.3 GB)
-- `agora-os-v0.03.2.ova.part-ab` (1.2 GB)
+The clean, wiped golden **`.ova`** image is published on GitHub Releases as split parts with `SHA256SUMS` for easy downloading.
 
 - **Default VM Credentials:** `agora` / `agora` *(root password is also `agora` for pre-beta VM testing — change both immediately with `passwd` for any real-world use)*
 - **Single-VM Quickstart vs. Dual-VM Audit:** First boot includes a pre-loaded `~/Agora/index.html` with community test node tickets so you can test immediately with a single VM. For Service Publisher cross-node tests, moderation workflows, and security auditing, import two copies of the `.ova` into VirtualBox:
@@ -402,19 +464,19 @@ The clean, wiped **`v0.03.2-prebeta`** golden **`.ova`** image is **available no
 1. **Reassemble & verify checksums:**
    ```bash
    # Linux / macOS
-   cat agora-os-v0.03.2.ova.part-* > agora-os-v0.03.2.ova
+   cat agora-os-v*.ova.part-* > agora-os.ova
    sha256sum -c SHA256SUMS
    ```
-   *(Windows PowerShell: `cmd /c copy /b agora-os-v0.03.2.ova.part-aa+agora-os-v0.03.2.ova.part-ab agora-os-v0.03.2.ova`)*
-2. **Import Node A & Node B:** *File → Import Appliance...* → select `agora-os-v0.03.2.ova` twice (`agora-node-a` and `agora-node-b`). On **both** imports, set **MAC Address Policy → Generate new MAC addresses for all network adapters**.
-3. **Boot & Verify Fresh First-Boot State:** Each node auto-generates its own fresh Ed25519 `secret.key`, SQLite databases, and clean `/var/lib/agora/services/` directory.
-4. **Test the `v0.03.2` Stack:**
-   - **Agora-Store:** Click the **Agora-Store** icon on the panel (or run `agora-store`), install `vlc` or `qbittorrent`, launch via the Store or Cinnamon menu, verify `~/.agora-sandboxes/<app-id>` isolation, and test **Services → Enable Service → Probe Health** on `demo-service`.
+   *(Windows PowerShell: `cmd /c copy /b agora-os-*.ova.part-aa+agora-os-*.ova.part-ab agora-os.ova`)*
+2. **Import Node A & Node B:** *File → Import Appliance...* → select the reassembled `.ova` twice (`agora-node-a` and `agora-node-b`). On **both** imports, set **MAC Address Policy → Generate new MAC addresses for all network adapters**.
+3. **Boot & Verify Fresh First-Boot State:** Each node auto-generates its own fresh 32-byte Ed25519 `secret.key`, SQLite databases, and clean `/var/lib/agora/services/` directory.
+4. **Test the Full Stack:**
+   - **Agora-Store (150 Apps + 11 Services):** Click the **Agora-Store** icon on the panel (or run `agora-store`), filter across `Security`, `Creative`, `Media`, `Network`, `Dev & Audit`, and `Services`, install an offline or `agora-ns` app, verify `~/.agora-sandboxes/<app-id>` isolation, and enable any of the 11 Published Services (`agora-paste`, `agora-drop`, `agora-board`, `agora-card`, `agora-blog`, `agora-gallery`, `agora-wiki`, `agora-poll`, `agora-git`, `agora-bookmarks`, `demo-service`).
    - **ServicesDialog & Tor v3 `.onion` Mirroring:** Open **Node → Published Services...** in Agora Portal, toggle QUIC / Tor v3 `.onion` mirroring, copy the `.onion` or `agora://service/...` URL, and probe live health.
    - **Identity Backup:** Open **Node → Backup / Restore Identity...** to test Polkit-authenticated encrypted export and inspection.
    - **Caged Tor Browser, USB Wi-Fi Hotplug & BYO WireGuard VPN:** Test `agora-connect tor`, USB Wi-Fi hotplugging (`Node → Wi-Fi Networks...`), and WireGuard `.conf` import (`Node → VPN...`).
 
-> **Pre-Beta Notice:** Agora OS `v0.03.2-prebeta` is **unaudited software intended for security research, developer prototyping, and community testing**. Do not use the pre-beta test VM with default passwords for high-risk real-world activity.
+> **Pre-Beta Notice:** Agora OS is **unaudited software intended for security research, developer prototyping, and community testing**. Do not use the pre-beta test VM with default passwords for high-risk real-world activity.
 
 ---
 
@@ -438,19 +500,20 @@ The clean, wiped **`v0.03.2-prebeta`** golden **`.ova`** image is **available no
 - [x] **Debian 13 `trixie-backports` Kernel & Live USB Wi-Fi Hotplug:** Upgraded kernel/firmware stack with `udev` + `systemd` live radio sweeping into `agora-ns`.
 - [x] **Zero-Bloat GPG-Verified Caged Tor Browser (`agora-connect tor`):** On-demand official download, pinned keyring `gpg --verify`, foreground-attached `agora-ns` execution, desktop menu launcher, and automatic `ghost-me` profile scrubbing on exit.
 - [x] **Air-Gapped Service Publisher (`agora/svc/1` + `agora-publish` + `service_proxy.py`):** Dedicated `agora-svc` group boundary, `/run/agora-services/<slug>.sock` (`3770`), raw bidirectional QUIC byte splicing (HTTP/1.1 + WebSockets), `/run/agora/svc-bridge.sock`, per-service `127.0.0.1:<port>` origin isolation, and native `agora://services/<host>` + `agora://service/<host>/<slug>` Portal routing.
-- [ ] **Community Security & Functionality Audit:** Gathering external feedback on `v0.03.2-prebeta` (Service Publisher boundary, `agora-onion`, `agora-backup`, `Agora-Store` / `agora-launch` / `agora-store-ctl`, `agora-tor-session`, `agora-vpn`, `agora-wifi`, `agora_sites.py`, and `media_bridge.py`).
+- [ ] **Community Security & Functionality Audit:** Gathering external feedback on `v0.03.3-prebeta` (10 custom Published Services, 150-app `Agora-Store` catalog, Service Publisher boundary, `agora-onion`, `agora-backup`, `agora-launch` / `agora-store-ctl`, `agora-tor-session`, `agora-vpn`, `agora-wifi`, `agora_sites.py`, and `media_bridge.py`).
 
-## Phase 4: Identity Portability, `.onion` Mirroring, Portal GUI & `Agora-Store` (`v0.03.2-prebeta` — In Progress)
+## Phase 4: Identity Portability, `.onion` Mirroring, Portal GUI, `Agora-Store` & Sovereign Web Services (`v0.03.2` → `v0.03.3-prebeta` — In Progress)
 - [x] **Identity Backup/Restore (`agora-backup` & `portal/backup_dialog.py`):** Polkit-authenticated encrypted backup, inspection, and restoration of node keys and state.
 - [x] **One-Flag Tor v3 `.onion` Mirroring for Published Services (`agora-onion`):** Expose any `/run/agora-services/<slug>.sock` simultaneously over Agoranet QUIC and a Tor v3 Onion Service inside `agora-ns` (**28/28** tests passing).
 - [x] **Portal GUI for Service Publisher (`portal/services_dialog.py`):** Live management, QUIC / `.onion` transport toggles, URL copying, and HTTP health probing inside Agora Portal.
-- [x] **Standalone `Agora-Store` (`store/catalog.json` + `agora-launch` + `agora-store-ctl`):** Curated PureOS-style PyQt6 app and service store with root-owned allowlist, `bubblewrap` per-app sandboxing, `.desktop` overrides (`DBusActivatable=false`), and four explicit network modes (`none`, `agora-ns`, `svc-bridge`, `published-service`).
-- [ ] **Automated Bare-Metal ISO (`scripts/`):** Reproducible Debian 13 `live-build` hybrid live/install ISO codifying the full `v0.03.2` stack (deferred until core architecture is audited and finalized to keep test images lean).
+- [x] **Standalone `Agora-Store` (`store/catalog.json` + `agora-launch` + `agora-store-ctl`):** Expanded to **150 curated Debian Trixie desktop apps** across `Security`, `Creative`, `Media`, `Network`, and `Dev & Audit` with `bubblewrap` per-app sandboxing and `.desktop` overrides (`DBusActivatable=false`).
+- [x] **10 Custom Zero-TCP Published Services (`services/agora_*.py`):** Built-in `agora-paste`, `agora-drop`, `agora-board`, `agora-card`, `agora-blog`, `agora-gallery`, `agora-wiki`, `agora-poll`, `agora-git`, and `agora-bookmarks` wired into `Agora-Store`, `agora-publish`, Portal, and Tor v3 `.onion` mirroring.
+- [ ] **Automated Bare-Metal ISO (`scripts/`):** Reproducible Debian 13 `live-build` hybrid live/install ISO codifying the full stack (deferred until core architecture is audited and finalized to keep test images lean).
 
 ## Phase 5: Offline AI Assistant, Legacy App Sandboxing & Ecosystem Scale (Planned)
 - [ ] **Offline Local LLM & Voice Assistant (`agora-llm.service` + `agora-agent.service`):** `llama.cpp` bound strictly to `/run/agora/llm.sock` (zero TCP ports) with portable CPU + Vulkan support, SQLite FTS5 RAG over local Agora docs, and optional STT/TTS voice control docked in `portal/agent_tab.py`.
 - [ ] **Isolated Native Wine Integration:** Disposable, offline Wine sandbox (Bubblewrap / Firejail + isolated prefix) for running legacy Windows `.exe` applications with zero network access and no host home write access.
-- [ ] **Decoupled Catalog/Search Indexers & Seed Network:** Persistent desktop/headless seed nodes, expanded `Agora-Store` catalog (including `svc-bridge` native apps), opt-in self-hosted `iroh` relay docs, and Web-of-Trust advisory feeds (`nsfw`, `scam`, `malware`, `spam`).
+- [ ] **Decoupled Catalog/Search Indexers & Seed Network:** Persistent desktop/headless seed nodes, `svc-bridge` native apps, opt-in self-hosted `iroh` relay docs, and Web-of-Trust advisory feeds (`nsfw`, `scam`, `malware`, `spam`).
 
 ## Phase 6: Mobile Companion & Voice Extensions (Future)
 - [ ] **P2P Opus Voice Chat:** Encrypted live voice rooms layered on top of `agora/1`.
@@ -460,8 +523,8 @@ The clean, wiped **`v0.03.2-prebeta`** golden **`.ova`** image is **available no
 
 # Documentation & Community
 
-- **[`THREAT_MODEL.md`](THREAT_MODEL.md)** — Detailed `v0.03.2` security architecture, trust boundaries (including `agora-svc`, Service Publisher, `agora-onion`, `agora-backup`, `Agora-Store` / `bubblewrap`, `agora-tor-session`, and `agora-vpn`), cryptographic guarantees, known limitations, and explicit audit targets.
-- **[`CONTRIBUTING.md`](CONTRIBUTING.md)** — Dual-VM setup, `agora-connect` developer workflow, complete `v0.03.2` repository map, requesting sandboxed `agora-ns` apps for `Agora-Store`, verification suites, safe coding conventions, and how to report vulnerabilities or submit patches.
+- **[`THREAT_MODEL.md`](THREAT_MODEL.md)** — Detailed `v0.03.3` security architecture, trust boundaries (including all 10 custom Published Services, `agora-svc`, Service Publisher, `agora-onion`, `agora-backup`, `Agora-Store` / `bubblewrap`, `agora-tor-session`, and `agora-vpn`), cryptographic guarantees, known limitations, and explicit audit targets.
+- **[`CONTRIBUTING.md`](CONTRIBUTING.md)** — Dual-VM setup, `agora-connect` developer workflow, complete `v0.03.3` repository map, requesting sandboxed `agora-ns` apps for `Agora-Store`, verification suites, safe coding conventions, and how to report vulnerabilities or submit patches.
 - **[`/SCREENSHOTS`](SCREENSHOTS/)** — 40 screenshots showcasing Agora OS in action.
 
 ---
