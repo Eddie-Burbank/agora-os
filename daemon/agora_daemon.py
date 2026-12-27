@@ -17,6 +17,7 @@ from indexer import agora_index  # noqa: E402
 from mail import agora_mail  # noqa: E402
 from chat import agora_chat  # noqa: E402
 from sites import agora_sites  # noqa: E402
+import agora_services  # noqa: E402
 
 CHAT_MGR = agora_chat.ChatManager()
 
@@ -479,6 +480,13 @@ def process_local_request(
                 )
             return res
 
+    if cmd == "services_list":
+        return {
+            "ok": True,
+            "endpoint_id": endpoint_id,
+            "services": agora_services.list_services(public_only=is_remote),
+        }
+
     return {"ok": False, "error": f"Unknown peer command: {cmd}"}
 
 
@@ -567,6 +575,14 @@ async def handle_peer_connection(incoming, endpoint_id: str):
         return
 
     remote_id = _extract_remote_id(conn)
+    alpn = await agora_services.get_connection_alpn(conn)
+    if alpn == agora_services.SVC_ALPN:
+        await agora_services.handle_service_connection(
+            conn,
+            remote_id,
+            is_blocked=lambda rid: rid in _blocked_comms_ids(),
+        )
+        return
     sem = asyncio.Semaphore(32)
     active_tasks: set[asyncio.Task] = set()
     try:
@@ -1272,6 +1288,18 @@ async def handle_unix_client(
                     )
                     payload = {"cmd": "site_submit", "site": envelope["site_id"], "envelope": envelope}
                 resp = await query_peer(endpoint, resolved["ticket"], payload)
+        elif cmd == "services_list":
+            resp = {
+                "ok": True,
+                "endpoint_id": str(endpoint.id()),
+                "services": agora_services.list_services(public_only=False),
+            }
+        elif cmd == "peer_services_list":
+            ticket_str = str(req.get("ticket", "")).strip()
+            if not ticket_str:
+                resp = {"ok": False, "error": "Missing ticket"}
+            else:
+                resp = await query_peer(endpoint, ticket_str, {"cmd": "services_list"})
         else:
             resp = {"ok": False, "error": f"Unknown command: {cmd}"}
         writer.write((json.dumps(resp) + "\n").encode("utf-8"))
@@ -1330,13 +1358,14 @@ async def main():
     agora_index.init_db()
     agora_mail.init_db()
     agora_sites.init_storage()
+    agora_services.init_storage()
     sk = load_or_create_key()
     prof = load_node_profile()
 
     builder = iroh.EndpointBuilder()
     builder = builder.apply_n0() or builder
     builder = builder.secret_key(sk.to_bytes()) or builder
-    builder = builder.alpns([ALPN]) or builder
+    builder = builder.alpns([ALPN, agora_services.SVC_ALPN]) or builder
 
     print("[agora-daemon] Binding iroh QUIC endpoint inside agora-ns...")
     endpoint = await builder.bind()
@@ -1364,12 +1393,19 @@ async def main():
     )
     os.chmod(SOCKET_PATH, 0o660)
     print(f"[agora-daemon] Unix bridge ready at {SOCKET_PATH}")
+    svc_bridge = await agora_services.start_bridge_server(endpoint)
 
     p2p_task = asyncio.create_task(accept_loop(endpoint, my_id))
     mail_task = asyncio.create_task(outbox_delivery_loop(endpoint))
     chat_task = asyncio.create_task(chat_sync_loop(endpoint))
-    async with server:
-        await asyncio.gather(server.serve_forever(), p2p_task, mail_task, chat_task)
+    async with server, svc_bridge:
+        await asyncio.gather(
+            server.serve_forever(),
+            svc_bridge.serve_forever(),
+            p2p_task,
+            mail_task,
+            chat_task,
+        )
 
 
 if __name__ == "__main__":
