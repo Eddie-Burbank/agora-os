@@ -1,0 +1,10 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Tor Browser (Caged)
+Comment=Download, verify, and launch Tor Browser inside agora-ns with auto-scrub on close
+Exec=sudo /usr/local/bin/agora-connect tor --gui
+Icon=agora-tor
+Terminal=false
+Categories=Network;WebBrowser;
+StartupWMClass=Tor Browser

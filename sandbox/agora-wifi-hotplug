@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+PHY="${1:-}"
+NETNS="agora-ns"
+LOG_TAG="agora-wifi-hotplug"
+
+log() {
+    logger -t "$LOG_TAG" "$*"
+    echo "[$LOG_TAG] $*"
+}
+
+if [[ ! "$PHY" =~ ^phy[0-9]+$ ]]; then
+    log "Invalid PHY argument: '$PHY'"
+    exit 1
+fi
+
+# Defer during early boot if agora-ns does not exist yet
+if [[ ! -e "/run/netns/$NETNS" ]]; then
+    log "Namespace $NETNS not ready yet; deferring $PHY to boot setup"
+    exit 0
+fi
+
+# Allow udev to finish predictable interface naming (wlan0 -> wlx...) before moving the phy
+sleep 0.5
+
+# Idempotency guard: exit cleanly if already moved or unplugged
+if [[ ! -d "/sys/class/ieee80211/$PHY" ]]; then
+    log "$PHY not present in root netns (already moved or removed); skipping"
+    exit 0
+fi
+
+log "Moving $PHY into $NETNS..."
+if ! iw phy "$PHY" set netns name "$NETNS"; then
+    log "ERROR: Failed to move $PHY into $NETNS (driver may lack WIPHY_FLAG_NETNS_OK)"
+    exit 1
+fi
+
+# Bring up the wireless interface(s) belonging to this PHY inside agora-ns
+ip netns exec "$NETNS" bash -c '
+    phy="$1"
+    for iface_path in /sys/class/net/*; do
+        [[ -e "$iface_path/phy80211" ]] || continue
+        iface_phy=$(basename "$(readlink -f "$iface_path/phy80211")")
+        if [[ "$iface_phy" == "$phy" ]]; then
+            iface=$(basename "$iface_path")
+            ip link set "$iface" up || true
+            echo "Brought up $iface ($phy) inside agora-ns"
+        fi
+    done
+' _ "$PHY"
+
+# Trigger caged Wi-Fi auto-connect asynchronously if enabled
+if systemctl is-enabled --quiet agora-wifi-autoconnect.service 2>/dev/null; then
+    log "Triggering agora-wifi-autoconnect.service..."
+    systemctl start --no-block agora-wifi-autoconnect.service
+else
+    log "agora-wifi-autoconnect.service is disabled; skipping auto-connect"
+fi

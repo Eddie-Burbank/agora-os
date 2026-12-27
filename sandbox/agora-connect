@@ -6,6 +6,7 @@ NS_NAME="agora-ns"
 if [[ $# -eq 0 ]]; then
     echo "Usage: agora-connect <command> [args...]"
     echo "       agora-connect firefox-esr [--ephemeral] [--gui]"
+    echo "       agora-connect tor [--gui] [--reinstall] [--wipe-guards]"
     echo "       agora-connect codium [args...]"
     exit 1
 fi
@@ -67,6 +68,29 @@ if [[ "$1" == "firefox" || "$1" == "firefox-esr" ]]; then
             XDG_RUNTIME_DIR="/run/user/$TARGET_UID" \
             GTK_THEME="${GTK_THEME:-Mint-Y-Dark}" \
         firejail --apparmor "$FIREJAIL_HOME_ARG" firefox-esr --no-remote "${EXTRA_ARGS[@]}"
+fi
+
+if [[ "$1" == "tor" || "$1" == "tor-browser" ]]; then
+    shift
+    TARGET_USER="$(resolve_target_user)"
+    TARGET_UID="$(id -u "$TARGET_USER")"
+    TARGET_HOME="$(getent passwd "$TARGET_USER" | cut -d: -f6)"
+    TARGET_DISPLAY="${DISPLAY:-:0}"
+    TARGET_XAUTH="${XAUTHORITY:-$TARGET_HOME/.Xauthority}"
+    TARGET_DBUS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=/run/user/$TARGET_UID/bus}"
+
+    exec sudo ip netns exec "$NS_NAME" \
+        runuser -u "$TARGET_USER" -- \
+        env -u SUDO_USER -u SUDO_UID -u SUDO_GID -u SUDO_COMMAND \
+            HOME="$TARGET_HOME" \
+            USER="$TARGET_USER" \
+            LOGNAME="$TARGET_USER" \
+            DISPLAY="$TARGET_DISPLAY" \
+            XAUTHORITY="$TARGET_XAUTH" \
+            XDG_RUNTIME_DIR="/run/user/$TARGET_UID" \
+            DBUS_SESSION_BUS_ADDRESS="$TARGET_DBUS" \
+            GTK_THEME="${GTK_THEME:-Mint-Y-Dark}" \
+        /usr/local/libexec/agora-tor-session "$@"
 fi
 
 if [[ "$1" == "codium" || "$1" == "vscodium" ]]; then

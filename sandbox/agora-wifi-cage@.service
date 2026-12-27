@@ -1,0 +1,7 @@
+[Unit]
+Description=Move hot-plugged Wi-Fi PHY %i into agora-ns
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/agora-wifi-hotplug %i

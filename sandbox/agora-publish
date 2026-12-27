@@ -1,0 +1,186 @@
+#!/usr/bin/env python3
+"""Agora OS Service Publisher CLI — manage air-gapped Unix-socket services."""
+
+import argparse
+import json
+import socket
+import sys
+import time
+
+sys.path.insert(0, "/opt/agora/daemon")
+import agora_services as svc
+
+
+def cmd_list(args) -> int:
+    items = None
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as ctl:
+            ctl.settimeout(3.0)
+            ctl.connect("/run/agora/daemon.sock")
+            ctl.sendall(b'{"cmd":"services_list"}\n')
+            data = b""
+            while not data.endswith(b"\n"):
+                chunk = ctl.recv(4096)
+                if not chunk:
+                    break
+                data += chunk
+        resp = json.loads(data.decode("utf-8"))
+        if resp.get("ok") and isinstance(resp.get("services"), list):
+            items = resp["services"]
+    except Exception:
+        pass
+    if items is None:
+        items = svc.list_services(public_only=False)
+    if args.json:
+        print(json.dumps(items, indent=2))
+        return 0
+    if not items:
+        print("No published services registered. Add one with: agora-publish add <slug> --title \"...\"")
+        return 0
+    print(f"{'SLUG':<20} {'ENABLED':<8} {'SOCKET':<8} {'TITLE'}")
+    print("-" * 68)
+    for item in items:
+        en = "yes" if item["enabled"] else "no"
+        live = "LIVE" if item["live"] else "offline"
+        print(f"{item['slug']:<20} {en:<8} {live:<8} {item['title']}")
+    return 0
+
+
+def cmd_add(args) -> int:
+    slug = svc.validate_slug(args.slug)
+    sock_path = svc.expected_socket_path(slug)
+    reg = svc.load_registry()
+    reg[slug] = {
+        "title": args.title or slug,
+        "description": args.description or "",
+        "socket": str(sock_path),
+        "enabled": not args.disabled,
+        "created_at": int(time.time()),
+    }
+    svc.save_registry(reg)
+    live = "LIVE" if svc.is_socket_live(sock_path) else "offline (waiting for app to bind)"
+    print(f"[+] Registered service '{slug}'")
+    print(f"    Socket : {sock_path} ({live})")
+    print(f"    Enabled: {reg[slug]['enabled']}")
+    return 0
+
+
+def cmd_set_enabled(slug_arg: str, enabled: bool) -> int:
+    slug = svc.validate_slug(slug_arg)
+    reg = svc.load_registry()
+    if slug not in reg:
+        print(f"Service '{slug}' not found.", file=sys.stderr)
+        return 1
+    reg[slug]["enabled"] = enabled
+    svc.save_registry(reg)
+    print(f"[+] Service '{slug}' {'enabled' if enabled else 'disabled'}.")
+    return 0
+
+
+def cmd_remove(args) -> int:
+    slug = svc.validate_slug(args.slug)
+    reg = svc.load_registry()
+    if slug not in reg:
+        print(f"Service '{slug}' not found.", file=sys.stderr)
+        return 1
+    del reg[slug]
+    svc.save_registry(reg)
+    print(f"[+] Removed service '{slug}' from registry.")
+    return 0
+
+
+def cmd_probe(args) -> int:
+    """Send an HTTP GET through /run/agora/svc-bridge.sock (local or via iroh QUIC ticket)."""
+    slug = svc.validate_slug(args.slug)
+    ticket = args.ticket
+    if ticket == "self":
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as ctl:
+            ctl.connect("/run/agora/daemon.sock")
+            ctl.sendall(b'{"cmd":"status"}\n')
+            data = b""
+            while not data.endswith(b"\n"):
+                chunk = ctl.recv(4096)
+                if not chunk:
+                    break
+                data += chunk
+        status = json.loads(data.decode("utf-8"))
+        ticket = status.get("ticket", "")
+        if not ticket:
+            print("Could not retrieve local node ticket from agora-daemon.", file=sys.stderr)
+            return 1
+
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+        s.settimeout(15.0)
+        s.connect(svc.SVC_BRIDGE_SOCK)
+        s.sendall((json.dumps({"ticket": ticket, "service": slug}) + "\n").encode("utf-8"))
+        f = s.makefile("rwb", buffering=0)
+        ack_line = f.readline()
+        if not ack_line:
+            print("Bridge closed connection before handshake.", file=sys.stderr)
+            return 1
+        ack = json.loads(ack_line.decode("utf-8"))
+        if not ack.get("ok"):
+            print(f"Bridge error: {ack.get('error')}", file=sys.stderr)
+            return 1
+
+        req = (
+            f"GET {args.path} HTTP/1.1\r\n"
+            f"Host: {slug}.agora.local\r\n"
+            f"Connection: close\r\n\r\n"
+        ).encode("utf-8")
+        s.sendall(req)
+        resp = bytearray()
+        while True:
+            chunk = s.recv(65536)
+            if not chunk:
+                break
+            resp.extend(chunk)
+        print(resp.decode("utf-8", errors="replace"))
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(prog="agora-publish", description="Manage Agora OS published web services.")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    p_list = sub.add_parser("list", help="List registered services")
+    p_list.add_argument("--json", action="store_true")
+
+    p_add = sub.add_parser("add", help="Register a Unix-socket service under /run/agora-services/<slug>.sock")
+    p_add.add_argument("slug", help="URL-safe service name (e.g. demo, shop, forum)")
+    p_add.add_argument("--title", default="", help="Display title")
+    p_add.add_argument("--description", default="", help="Short description")
+    p_add.add_argument("--disabled", action="store_true", help="Register in disabled state")
+
+    p_en = sub.add_parser("enable", help="Enable a registered service")
+    p_en.add_argument("slug")
+
+    p_dis = sub.add_parser("disable", help="Disable a registered service")
+    p_dis.add_argument("slug")
+
+    p_rm = sub.add_parser("remove", help="Unregister a service")
+    p_rm.add_argument("slug")
+
+    p_probe = sub.add_parser("probe", help="Test HTTP GET through svc-bridge (local, self, or peer ticket)")
+    p_probe.add_argument("slug")
+    p_probe.add_argument("--ticket", default="self", help="'local', 'self' (QUIC loopback), or a peer ticket")
+    p_probe.add_argument("--path", default="/", help="HTTP request path")
+
+    args = parser.parse_args()
+    if args.cmd == "list":
+        return cmd_list(args)
+    if args.cmd == "add":
+        return cmd_add(args)
+    if args.cmd == "enable":
+        return cmd_set_enabled(args.slug, True)
+    if args.cmd == "disable":
+        return cmd_set_enabled(args.slug, False)
+    if args.cmd == "remove":
+        return cmd_remove(args)
+    if args.cmd == "probe":
+        return cmd_probe(args)
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

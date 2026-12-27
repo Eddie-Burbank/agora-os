@@ -1,0 +1,235 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+KEYRING="/usr/share/keyrings/tor-browser-developers.gpg"
+MANIFEST_URL="https://aus1.torproject.org/torbrowser/update_3/release/downloads.json"
+LOG_TAG="agora-tor"
+
+GUI_MODE=false
+REINSTALL=false
+WIPE_GUARDS=false
+TB_ARGS=()
+
+for arg in "$@"; do
+    case "$arg" in
+        --gui)         GUI_MODE=true ;;
+        --reinstall)   REINSTALL=true ;;
+        --wipe-guards) WIPE_GUARDS=true ;;
+        *)             TB_ARGS+=("$arg") ;;
+    esac
+done
+
+case "$(uname -m)" in
+    x86_64)  ARCH="x86_64";  MANIFEST_PLATFORM="linux-x86_64" ;;
+    aarch64) ARCH="aarch64"; MANIFEST_PLATFORM="linux-aarch64" ;;
+    *)
+        echo "[$LOG_TAG] Unsupported architecture: $(uname -m)" >&2
+        exit 1
+        ;;
+esac
+
+TB_ROOT="$HOME/.local/share/torbrowser/tbb/$ARCH"
+TB_DIR="$TB_ROOT/tor-browser"
+TB_BIN="$TB_DIR/Browser/start-tor-browser"
+TB_FIREFOX="$TB_DIR/Browser/firefox.real"
+
+TMP_WORK_DIR=""
+SESSION_STARTED=false
+
+log() {
+    logger -t "$LOG_TAG" "$*" 2>/dev/null || true
+    echo "[$LOG_TAG] $*"
+}
+
+notify_err() {
+    local msg="$1"
+    log "ERROR: $msg"
+    if [[ "$GUI_MODE" == true ]] && command -v zenity >/dev/null 2>&1; then
+        local safe
+        safe="$(printf '%s' "$msg" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')"
+        zenity --error --title="Agora OS // Tor Browser" --width=460 \
+            --text="<b>Tor Browser Error</b>\n\n$safe" 2>/dev/null || true
+    fi
+}
+
+tb_is_running() {
+    pgrep -u "$USER" -f "$TB_DIR/Browser/firefox\.real" >/dev/null 2>&1
+}
+
+scrub_tor_session() {
+    # Never scrub if another Tor Browser window from this install is still open
+    if tb_is_running; then
+        log "Tor Browser is still running; skipping scrub."
+        return 0
+    fi
+
+    # Allow bundled tor daemon a moment to wind down cleanly
+    sleep 0.5
+    if pgrep -u "$USER" -f "$TB_DIR/Browser/TorBrowser/Tor/tor" >/dev/null 2>&1; then
+        pkill -u "$USER" -TERM -f "$TB_DIR/Browser/TorBrowser/Tor/tor" 2>/dev/null || true
+        sleep 1
+    fi
+
+    local tb_base="$TB_DIR/Browser/TorBrowser/Data/Browser"
+    local tb_profile="$tb_base/profile.default"
+
+    if [[ -d "$tb_profile" ]]; then
+        rm -f "$tb_profile"/{bounce-tracking-protection,content-prefs,cookies,favicons,formhistory,permissions,places,protections,storage,storage-sync-v2,webappsstore,chat-store}.sqlite*
+        rm -f "$tb_profile"/{sessionstore.jsonlz4,sessionCheckpoints.json}
+        rm -rf "$tb_profile/sessionstore-backups"
+        rm -rf "$tb_profile"/{bookmarkbackups,browser-extension-data,crashes,datareporting,extension-dnr,extension-store,extension-store-menus,minidumps,security_state,settings}
+        rm -rf "$tb_profile/storage"/{temporary,permanent,to-be-removed}
+        rm -f "$tb_profile"/{xulstore.json,times.json,shield-preference-experiments.json,handlers.json,containers.json,broadcast-listeners.json,search.json.mozlz4,pkcs11.txt,enumerate_devices.txt}
+        rm -rf "$tb_base/Caches"
+        rm -rf "$tb_base/Profile Groups"
+        log "Tor Browser profile sanitized ($tb_base)."
+    fi
+
+    if [[ "$WIPE_GUARDS" == true ]]; then
+        rm -rf "$TB_DIR/Browser/TorBrowser/Data/Tor"/{state,cached-*}
+        log "Tor guard state wiped (--wipe-guards)."
+    fi
+
+    if command -v xclip >/dev/null 2>&1; then
+        xclip -selection clipboard < /dev/null 2>/dev/null || true
+        xclip -selection primary < /dev/null 2>/dev/null || true
+    fi
+}
+
+on_exit() {
+    if [[ -n "$TMP_WORK_DIR" && -d "$TMP_WORK_DIR" ]]; then
+        rm -rf "$TMP_WORK_DIR"
+    fi
+    if [[ "$SESSION_STARTED" == true ]]; then
+        scrub_tor_session
+    fi
+}
+trap on_exit EXIT INT TERM
+
+download_and_verify_tor() {
+    local work_dir="$1"
+
+    if [[ ! -s "$KEYRING" ]]; then
+        echo "Pinned GPG keyring missing at $KEYRING" >&2
+        return 1
+    fi
+
+    echo "Querying Tor Project release manifest..."
+    local meta
+    meta="$(curl -fsSL "$MANIFEST_URL" | python3 -c '
+import json, sys
+platform = sys.argv[1]
+d = json.load(sys.stdin)
+ver = d.get("version", "")
+entry = d.get("downloads", {}).get(platform, {}).get("ALL", {})
+binary = entry.get("binary", "")
+sig = entry.get("sig", "")
+if not (ver and binary.startswith("https://dist.torproject.org/") and sig.startswith("https://dist.torproject.org/")):
+    raise SystemExit("Unexpected Tor Project manifest structure")
+print(ver)
+print(binary)
+print(sig)
+' "$MANIFEST_PLATFORM")"
+
+    local version tar_url sig_url
+    version="$(printf '%s\n' "$meta" | sed -n '1p')"
+    tar_url="$(printf '%s\n' "$meta" | sed -n '2p')"
+    sig_url="$(printf '%s\n' "$meta" | sed -n '3p')"
+
+    local tar_file="$work_dir/tor-browser.tar.xz"
+    local sig_file="$work_dir/tor-browser.tar.xz.asc"
+
+    echo "Downloading Tor Browser $version..."
+    curl -fsSL --retry 2 -o "$tar_file" "$tar_url"
+    curl -fsSL --retry 2 -o "$sig_file" "$sig_url"
+
+    echo "Verifying GPG signature against pinned Tor Browser Developers key..."
+    local gpg_home="$work_dir/gnupg"
+    mkdir -p "$gpg_home"
+    chmod 700 "$gpg_home"
+    gpg --homedir "$gpg_home" --batch --no-default-keyring --keyring "$KEYRING" --verify "$sig_file" "$tar_file"
+
+    echo "Extracting to $TB_DIR..."
+    mkdir -p "$TB_ROOT"
+    local stage_dir="$work_dir/extract"
+    mkdir -p "$stage_dir"
+    tar -xJf "$tar_file" -C "$stage_dir"
+
+    if [[ ! -x "$stage_dir/tor-browser/Browser/start-tor-browser" ]]; then
+        echo "Extracted archive missing Browser/start-tor-browser" >&2
+        return 1
+    fi
+
+    rm -rf "$TB_DIR"
+    mv "$stage_dir/tor-browser" "$TB_DIR"
+    echo "Tor Browser $version installed and verified."
+}
+
+# Prevent double-launch from scrubbing an active session
+if tb_is_running; then
+    notify_err "Tor Browser is already running. Close the existing window before starting a new session."
+    exit 0
+fi
+
+# First-run (or --reinstall) download & GPG verification inside agora-ns
+if [[ "$REINSTALL" == true || ! -x "$TB_BIN" ]]; then
+    if [[ "$GUI_MODE" == true ]] && command -v zenity >/dev/null 2>&1; then
+        if ! zenity --question \
+            --title="Agora OS // Tor Browser" \
+            --width=450 \
+            --ok-label="Download & Verify" \
+            --cancel-label="Cancel" \
+            --text="<b>Tor Browser is not installed yet.</b>\n\nDownload the latest official release (~115 MB) inside <b>agora-ns</b>, verify its GPG signature against Tor Project's pinned key, and install to:\n<tt>~/.local/share/torbrowser/tbb/$ARCH/tor-browser</tt>?" \
+            2>/dev/null; then
+            exit 0
+        fi
+    fi
+
+    TMP_WORK_DIR="$(mktemp -d)"
+
+    if [[ "$GUI_MODE" == true ]] && command -v zenity >/dev/null 2>&1; then
+        (
+            download_and_verify_tor "$TMP_WORK_DIR" >"$TMP_WORK_DIR/install.log" 2>&1
+        ) &
+        dl_pid=$!
+
+        (
+            while kill -0 "$dl_pid" 2>/dev/null; do
+                echo "# Downloading & GPG-verifying Tor Browser inside agora-ns..."
+                sleep 0.5
+            done
+        ) | zenity --progress --pulsate --auto-close --no-cancel \
+            --title="Agora OS // Tor Browser" \
+            --width=430 \
+            --text="Fetching official Tor Browser release inside agora-ns..." \
+            2>/dev/null || true
+
+        if ! wait "$dl_pid"; then
+            err_tail="$(tail -n 12 "$TMP_WORK_DIR/install.log" 2>/dev/null || echo "Unknown error")"
+            notify_err "Download or GPG verification failed:\n\n$err_tail"
+            exit 1
+        fi
+    else
+        download_and_verify_tor "$TMP_WORK_DIR"
+    fi
+fi
+
+# Launch notice in GUI mode (matches agora-connect firefox-esr --gui)
+if [[ "$GUI_MODE" == true ]] && command -v zenity >/dev/null 2>&1; then
+    zenity --info \
+        --title="Agora OS // Caged Tor Browser" \
+        --width=450 \
+        --text="<b>Caged Tor Browser Session</b>\n\n• Running directly inside the <b>agora-ns</b> network namespace (rides over WireGuard automatically when your VPN is active).\n• No host network holes are opened.\n• Profile residue, caches, and clipboard are automatically scrubbed on close." \
+        2>/dev/null || true
+fi
+
+SESSION_STARTED=true
+log "Launching Tor Browser inside agora-ns..."
+
+# --verbose keeps start-tor-browser attached; fallback wait loop guards against detach
+"$TB_BIN" --verbose "${TB_ARGS[@]}" >/dev/null 2>&1 || true
+
+sleep 1
+while tb_is_running; do
+    sleep 1
+done

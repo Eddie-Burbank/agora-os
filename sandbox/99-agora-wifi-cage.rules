@@ -1,0 +1,2 @@
+# Automatically move newly added wireless PHYs into the agora-ns network cage
+ACTION=="add", SUBSYSTEM=="ieee80211", TAG+="systemd", ENV{SYSTEMD_WANTS}+="agora-wifi-cage@%k.service"
