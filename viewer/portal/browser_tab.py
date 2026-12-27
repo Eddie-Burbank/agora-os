@@ -116,6 +116,9 @@ def _fmt_size(n: int) -> str:
     return f"{n} B"
 
 
+from portal.service_proxy import ServiceProxyManager, validate_slug as _validate_service_slug
+
+
 class AgoraWebPage(QWebEnginePage):
     """Intercepts agora:// links inside QWebEngineView without touching the network."""
     agoraLinkClicked = pyqtSignal(str)
@@ -152,6 +155,8 @@ class BrowserTab(QWidget):
         self._peer_profile_cache: dict[str, dict] = {}
         self._active_peer: dict | None = None
         self._workers: list = []
+        self._service_proxy = ServiceProxyManager()
+        self.destroyed.connect(self._service_proxy.shutdown)
         self._dl_started_at = 0.0
         self._dl_filename = ""
         self._dl_timer = QTimer(self)
@@ -859,7 +864,162 @@ class BrowserTab(QWidget):
                 run_daemon_async(self._workers, {"cmd": "resolve_peer", "query": target}, _on_res)
             return
 
+        if action in ("service", "services"):
+            parts = rest.split("/", 2)
+            target = parts[0].strip() if len(parts) >= 1 else ""
+            slug = parts[1].strip() if len(parts) >= 2 else ""
+            subpath = parts[2] if len(parts) >= 3 else ""
+            if parsed.query:
+                subpath = f"{subpath}?{parsed.query}"
+            if parsed.fragment:
+                subpath = f"{subpath}#{parsed.fragment}"
+            if not target:
+                target = "local"
+
+            is_local = target.lower() in ("local", "self")
+
+            if action == "services" or not slug:
+                if is_local:
+                    self._render_services_directory("local", display_target="local")
+                elif len(target) >= 40 and "@" not in target:
+                    self._render_services_directory(target)
+                else:
+                    def _on_svc_dir_res(resp):
+                        if resp.get("ok") and resp.get("ticket"):
+                            self._render_services_directory(
+                                resp["ticket"],
+                                display_target=resp.get("alias") or target,
+                            )
+                        else:
+                            self.log_message.emit(f"[ERR] Could not resolve node '{target}'.")
+
+                    run_daemon_async(self._workers, {"cmd": "resolve_peer", "query": target}, _on_svc_dir_res)
+                return
+
+            if is_local:
+                self._open_service_resolved("local", slug, subpath=subpath, display_target="local")
+            elif len(target) >= 40 and "@" not in target:
+                self._open_service_resolved(target, slug, subpath=subpath)
+            else:
+                def _on_svc_res(resp):
+                    if resp.get("ok") and resp.get("ticket"):
+                        self._open_service_resolved(
+                            resp["ticket"],
+                            slug,
+                            subpath=subpath,
+                            display_target=resp.get("alias") or target,
+                        )
+                    else:
+                        self.log_message.emit(f"[ERR] Could not resolve node '{target}'.")
+
+                run_daemon_async(self._workers, {"cmd": "resolve_peer", "query": target}, _on_svc_res)
+            return
+
         self.log_message.emit(f"[ERR] Unknown agora:// action: {url_str}")
+
+    def _open_service_resolved(
+        self,
+        ticket: str,
+        slug: str,
+        subpath: str = "",
+        display_target: str | None = None,
+    ):
+        try:
+            clean_slug = _validate_service_slug(slug)
+        except ValueError as e:
+            self.log_message.emit(f"[ERR] {e}")
+            return
+
+        if ticket == "local":
+            self._clear_peer_banner()
+            nav_host = "local"
+        else:
+            nav_host = self._display_host_for_peer("", ticket, display_target)
+            self._load_peer_banner(ticket)
+
+        clean_sub = subpath.lstrip("/")
+        nav_url = f"agora://service/{nav_host}/{clean_slug}"
+        if clean_sub:
+            nav_url = f"{nav_url}/{clean_sub}" if not clean_sub.startswith(("?", "#")) else f"{nav_url}{clean_sub}"
+        self.record_nav(nav_url)
+
+        try:
+            port = self._service_proxy.ensure_proxy(ticket, clean_slug)
+        except Exception as e:
+            self.log_message.emit(f"[ERR] Failed to start service proxy for '{clean_slug}': {e}")
+            return
+
+        target_url = f"http://127.0.0.1:{port}/{clean_sub}"
+        self.current_file = None
+        self.btn_open_external.setEnabled(False)
+        self.view_only_label.setVisible(False)
+        self.web_view.setContextMenuPolicy(Qt.ContextMenuPolicy.DefaultContextMenu)
+        self.activate_tab.emit()
+        self.web_view.load(QUrl(target_url))
+        self.log_message.emit(f"[SVC] Opened '{clean_slug}' on {nav_host[:16]} (127.0.0.1:{port})")
+
+    def _render_services_directory(self, ticket: str, display_target: str | None = None):
+        if ticket == "local":
+            self._clear_peer_banner()
+            nav_host = "local"
+            cmd = {"cmd": "services_list"}
+        else:
+            nav_host = self._display_host_for_peer("", ticket, display_target)
+            self._load_peer_banner(ticket)
+            cmd = {"cmd": "peer_services_list", "ticket": ticket}
+
+        self.record_nav(f"agora://services/{nav_host}")
+        self.current_file = None
+        self.btn_open_external.setEnabled(False)
+        self.view_only_label.setVisible(False)
+        self.web_view.setContextMenuPolicy(Qt.ContextMenuPolicy.DefaultContextMenu)
+        self.activate_tab.emit()
+        self.log_message.emit(f"[...] Fetching published services on {nav_host[:16]}...")
+
+        def _on_services(resp):
+            if not resp.get("ok"):
+                err = html.escape(str(resp.get("error", "Unknown error")))
+                self.web_view.setHtml(
+                    "<!doctype html><html><body style='background:#0d0d0f;color:#e6e6eb;font-family:monospace;padding:36px;'>"
+                    f"<h2 style='color:#ff7b72;'>Failed to fetch services</h2><p>{err}</p></body></html>"
+                )
+                return
+
+            services = resp.get("services") or []
+            cards = []
+            for item in services:
+                slug = str(item.get("slug", ""))
+                title = html.escape(str(item.get("title") or slug))
+                desc = html.escape(str(item.get("description") or "No description"))
+                live = bool(item.get("live"))
+                enabled = bool(item.get("enabled", True))
+                badge_color = "#7ee787" if (live and enabled) else "#8b949e"
+                badge_text = "LIVE" if (live and enabled) else ("DISABLED" if not enabled else "OFFLINE")
+                href = f"agora://service/{html.escape(nav_host)}/{html.escape(slug)}"
+                cards.append(
+                    "<div style='border:1px solid #2b2b33;border-radius:8px;padding:16px;margin-bottom:12px;background:#141418;'>"
+                    f"<div style='display:flex;justify-content:space-between;align-items:center;'>"
+                    f"<strong style='font-size:15px;color:#f0f6fc;'>{title}</strong>"
+                    f"<span style='color:{badge_color};font-size:12px;'>&#9679; {badge_text}</span></div>"
+                    f"<div style='color:#8b949e;margin:6px 0 12px 0;'>{desc}</div>"
+                    f"<a href='{href}' style='display:inline-block;padding:6px 12px;border-radius:5px;"
+                    "background:#238636;color:#ffffff;text-decoration:none;'>Open Service</a>"
+                    f"<span style='margin-left:12px;color:#79c0ff;font-size:12px;'>{href}</span>"
+                    "</div>"
+                )
+
+            body_html = "".join(cards) if cards else (
+                "<p style='color:#8b949e;'>No published services registered on this node.</p>"
+            )
+            page = (
+                "<!doctype html><html><head><meta charset='utf-8'></head>"
+                "<body style='background:#0d0d0f;color:#e6e6eb;font-family:monospace;max-width:760px;margin:32px auto;padding:0 20px;'>"
+                f"<h2 style='color:#7ee787;margin-top:0;'>Published Services // {html.escape(nav_host)}</h2>"
+                f"{body_html}</body></html>"
+            )
+            self.web_view.setHtml(page)
+
+        run_daemon_async(self._workers, cmd, _on_services)
 
     # --- File Opening, Scoped/Live Search & Rendering ---
     def open_local_path(self, path: str):
