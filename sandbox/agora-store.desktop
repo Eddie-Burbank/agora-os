@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Agora-Store
+GenericName=Curated Sandboxed Software Store
+Comment=Install, launch, and update allowlisted sandboxed applications and Published Services
+Exec=/usr/local/bin/agora-store
+Icon=/opt/agora/store/agora-store.svg
+Terminal=false
+Categories=System;PackageManager;
+StartupNotify=true
+StartupWMClass=agora_store.py

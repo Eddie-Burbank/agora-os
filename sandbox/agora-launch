@@ -1,0 +1,278 @@
+#!/usr/bin/env python3
+"""
+agora-launch — Audit-friendly bubblewrap launcher for Agora-Store catalog apps.
+
+Usage:
+  agora-launch [--dry-run] <app-id> [-- <extra-args...>]
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import pwd
+import re
+import shlex
+import shutil
+import stat
+import sys
+from pathlib import Path
+
+CATALOG_PATH = Path("/opt/agora/store/catalog.json")
+SANDBOX_ROOT_NAME = ".agora-sandboxes"
+SVC_BRIDGE_SOCK = Path("/run/agora/svc-bridge.sock")
+AGORA_CONNECT_BIN = "/usr/local/bin/agora-connect"
+AGORA_PUBLISH_BIN = "/usr/local/bin/agora-publish"
+BWRAP_BIN = "/usr/bin/bwrap"
+
+APP_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+X11_DISPLAY_RE = re.compile(r"^:(\d+)(?:\.\d+)?$")
+
+
+def die(msg: str, code: int = 1) -> None:
+    print(f"agora-launch: {msg}", file=sys.stderr)
+    sys.exit(code)
+
+
+def load_verified_catalog() -> dict:
+    try:
+        st = CATALOG_PATH.lstat()
+    except FileNotFoundError:
+        die(f"catalog not found: {CATALOG_PATH}")
+
+    if not stat.S_ISREG(st.st_mode):
+        die(f"catalog is not a regular file: {CATALOG_PATH}")
+    if st.st_uid != 0:
+        die(f"refusing untrusted catalog (not owned by root): {CATALOG_PATH}")
+    if st.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+        die(f"refusing insecure catalog (group/world writable): {CATALOG_PATH}")
+
+    try:
+        data = json.loads(CATALOG_PATH.read_text(encoding="utf-8"))
+    except Exception as exc:
+        die(f"failed to parse catalog: {exc}")
+
+    if not isinstance(data, dict) or not isinstance(data.get("apps"), dict):
+        die("invalid catalog format: missing 'apps' mapping")
+    return data["apps"]
+
+
+def ensure_sandbox_home(app_id: str, host_home: Path) -> Path:
+    root = host_home / SANDBOX_ROOT_NAME
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    sandbox_home = root / app_id
+    sandbox_home.mkdir(mode=0o700, parents=True, exist_ok=True)
+    for sub in (".config", ".local/share", ".cache", "Downloads"):
+        (sandbox_home / sub).mkdir(mode=0o700, parents=True, exist_ok=True)
+    return sandbox_home
+
+
+def add_usr_merge_mounts(argv: list[str]) -> None:
+    argv += ["--ro-bind", "/usr", "/usr"]
+    for path in ("/bin", "/sbin", "/lib", "/lib64", "/lib32"):
+        if os.path.islink(path):
+            argv += ["--symlink", os.readlink(path), path]
+        elif os.path.isdir(path):
+            argv += ["--ro-bind", path, path]
+
+
+def build_bwrap_argv(app_id: str, app: dict, extra_args: list[str]) -> list[str]:
+    if not Path(BWRAP_BIN).is_file():
+        die(f"bubblewrap binary not found at {BWRAP_BIN}")
+
+    exec_cmd = app.get("exec")
+    if not isinstance(exec_cmd, list) or not exec_cmd or not all(isinstance(x, str) for x in exec_cmd):
+        die(f"app '{app_id}' has invalid 'exec' definition in catalog")
+    if not Path(exec_cmd[0]).is_file():
+        die(f"app '{app_id}' is not installed (missing {exec_cmd[0]})")
+
+    uid = os.getuid()
+    pw = pwd.getpwuid(uid)
+    user = pw.pw_name
+    host_home = Path(pw.pw_dir)
+    runtime_dir = f"/run/user/{uid}"
+    sandbox_home = ensure_sandbox_home(app_id, host_home)
+
+    net_mode = app.get("net_mode", "none")
+    gui = bool(app.get("gui", True))
+    audio = bool(app.get("audio", False))
+    gpu = bool(app.get("gpu", False))
+
+    argv: list[str] = [
+        BWRAP_BIN,
+        "--die-with-parent",
+        "--new-session",
+        "--unshare-pid",
+        "--unshare-uts",
+        "--unshare-cgroup-try",
+        "--clearenv",
+    ]
+
+    if net_mode in ("none", "svc-bridge"):
+        argv += ["--unshare-net"]
+    elif net_mode == "agora-ns":
+        pass
+    else:
+        die(f"unsupported net_mode '{net_mode}' for bwrap execution")
+
+    display = os.environ.get("DISPLAY", "")
+    wayland_display = os.environ.get("WAYLAND_DISPLAY", "")
+    using_x11 = gui and bool(display) and not bool(wayland_display)
+    if not using_x11:
+        argv += ["--unshare-ipc"]
+
+    add_usr_merge_mounts(argv)
+    argv += [
+        "--ro-bind", "/etc", "/etc",
+        "--proc", "/proc",
+        "--dev", "/dev",
+        "--tmpfs", "/tmp",
+        "--tmpfs", "/run",
+        "--perms", "0700",
+        "--dir", runtime_dir,
+    ]
+
+    argv += [
+        "--bind", str(sandbox_home), str(host_home),
+        "--chdir", str(host_home),
+    ]
+
+    env_vars: dict[str, str] = {
+        "HOME": str(host_home),
+        "USER": user,
+        "LOGNAME": user,
+        "PATH": "/usr/local/bin:/usr/bin:/bin",
+        "LANG": os.environ.get("LANG", "C.UTF-8"),
+        "TERM": os.environ.get("TERM", "xterm-256color"),
+        "XDG_RUNTIME_DIR": runtime_dir,
+        "XDG_CONFIG_HOME": str(host_home / ".config"),
+        "XDG_DATA_HOME": str(host_home / ".local/share"),
+        "XDG_CACHE_HOME": str(host_home / ".cache"),
+        "XDG_CURRENT_DESKTOP": os.environ.get("XDG_CURRENT_DESKTOP", "X-Cinnamon"),
+        "GTK_THEME": os.environ.get("GTK_THEME", "Mint-Y-Dark"),
+        "DBUS_SESSION_BUS_ADDRESS": "",
+    }
+    if os.environ.get("QT_QPA_PLATFORMTHEME"):
+        env_vars["QT_QPA_PLATFORMTHEME"] = os.environ["QT_QPA_PLATFORMTHEME"]
+
+    # Read-only theme configs from host (files or dirs)
+    for rel in (
+        ".config/gtk-3.0/settings.ini",
+        ".config/gtk-4.0/settings.ini",
+        ".config/qt5ct/qt5ct.conf",
+        ".config/qt6ct/qt6ct.conf",
+    ):
+        host_cfg = host_home / rel
+        if host_cfg.is_file():
+            argv += ["--ro-bind", str(host_cfg), str(host_home / rel)]
+
+    if net_mode == "svc-bridge":
+        if not SVC_BRIDGE_SOCK.exists():
+            die(f"svc-bridge socket missing ({SVC_BRIDGE_SOCK}); is agora-daemon running?")
+        argv += [
+            "--dir", "/run/agora",
+            "--bind", str(SVC_BRIDGE_SOCK), str(SVC_BRIDGE_SOCK),
+        ]
+
+    if gui:
+        if wayland_display:
+            wl_sock = Path(runtime_dir) / wayland_display
+            if wl_sock.exists():
+                argv += ["--bind", str(wl_sock), str(wl_sock)]
+                env_vars["WAYLAND_DISPLAY"] = wayland_display
+                env_vars["QT_QPA_PLATFORM"] = "wayland"
+
+        if display:
+            m = X11_DISPLAY_RE.match(display)
+            if m:
+                x_sock = Path(f"/tmp/.X11-unix/X{m.group(1)}")
+                if x_sock.exists():
+                    argv += ["--dir", "/tmp/.X11-unix", "--bind", str(x_sock), str(x_sock)]
+            elif Path("/tmp/.X11-unix").is_dir():
+                argv += ["--bind", "/tmp/.X11-unix", "/tmp/.X11-unix"]
+
+            env_vars["DISPLAY"] = display
+            xauth_host = Path(os.environ.get("XAUTHORITY", str(host_home / ".Xauthority")))
+            if xauth_host.is_file():
+                xauth_dst = f"{runtime_dir}/Xauthority"
+                argv += ["--ro-bind", str(xauth_host), xauth_dst]
+                env_vars["XAUTHORITY"] = xauth_dst
+
+    if gpu and Path("/dev/dri").is_dir():
+        argv += ["--dev-bind", "/dev/dri", "/dev/dri"]
+
+    if audio:
+        pw_sock = Path(runtime_dir) / "pipewire-0"
+        if pw_sock.exists():
+            argv += ["--bind", str(pw_sock), str(pw_sock)]
+        pa_sock = Path(runtime_dir) / "pulse" / "native"
+        if pa_sock.exists():
+            argv += [
+                "--dir", f"{runtime_dir}/pulse",
+                "--bind", str(pa_sock), str(pa_sock),
+            ]
+            env_vars["PULSE_SERVER"] = f"unix:{pa_sock}"
+
+    for key, val in env_vars.items():
+        argv += ["--setenv", key, val]
+
+    argv += ["--", *exec_cmd, *extra_args]
+    return argv
+
+
+def handle_published_service(app_id: str, app: dict, dry_run: bool) -> None:
+    slug = app.get("service_slug", app_id)
+    sock = Path(app.get("socket_path", f"/run/agora-services/{slug}.sock"))
+    if dry_run:
+        print(f"[published-service] slug={slug} socket={sock} exists={sock.exists()}")
+        return
+    if sock.exists():
+        print(f"Published service '{slug}' is active at {sock}")
+        sys.exit(0)
+    print(f"Published service '{slug}' socket not found at {sock}. Manage via {AGORA_PUBLISH_BIN} or Agora Portal > Services.")
+    sys.exit(1)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Launch an Agora-Store catalog app inside bubblewrap.")
+    parser.add_argument("--dry-run", action="store_true", help="Print the final exec argv without launching.")
+    parser.add_argument("app_id", help="Catalog application ID")
+    parser.add_argument("extra_args", nargs=argparse.REMAINDER, help="Optional extra arguments after '--'")
+    args = parser.parse_args()
+
+    if not APP_ID_RE.fullmatch(args.app_id):
+        die(f"invalid app id: {args.app_id!r}")
+
+    extra = args.extra_args
+    if extra and extra[0] == "--":
+        extra = extra[1:]
+
+    apps = load_verified_catalog()
+    app = apps.get(args.app_id)
+    if app is None:
+        die(f"unknown app id '{args.app_id}' (not in {CATALOG_PATH})")
+
+    if app.get("net_mode") == "published-service" or app.get("type") == "published-service":
+        handle_published_service(args.app_id, app, args.dry_run)
+        return
+
+    bwrap_argv = build_bwrap_argv(args.app_id, app, extra)
+
+    if app.get("net_mode") == "agora-ns":
+        connect_bin = shutil.which("agora-connect") or AGORA_CONNECT_BIN
+        if not Path(connect_bin).is_file():
+            die(f"agora-connect not found at {connect_bin}")
+        final_argv = ["/usr/bin/sudo", "-n", connect_bin, "store-bwrap", *bwrap_argv[1:]]
+    else:
+        final_argv = bwrap_argv
+
+    if args.dry_run:
+        print(shlex.join(final_argv))
+        return
+
+    os.execv(final_argv[0], final_argv)
+
+
+if __name__ == "__main__":
+    main()

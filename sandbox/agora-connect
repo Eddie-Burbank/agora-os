@@ -120,4 +120,13 @@ if [[ "$1" == "codium" || "$1" == "vscodium" ]]; then
         codium "$@"
 fi
 
+if [[ "$1" == "store-bwrap" ]]; then
+    shift
+    TARGET_USER="$(resolve_target_user)"
+    exec sudo ip netns exec "$NS_NAME" \
+        runuser -u "$TARGET_USER" -- \
+        env -u SUDO_USER -u SUDO_UID -u SUDO_GID -u SUDO_COMMAND \
+        /usr/bin/bwrap "$@"
+fi
+
 exec sudo ip netns exec "$NS_NAME" "$@"

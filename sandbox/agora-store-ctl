@@ -1,0 +1,555 @@
+#!/usr/bin/env python3
+"""
+agora-store-ctl — Narrow privileged helper for Agora-Store.
+
+Reads package and unit allowlists strictly from root-owned /opt/agora/store/catalog.json.
+Invoked via pkexec (org.agora.store.policy) for mutating actions; status runs unprivileged.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import pwd
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+CATALOG_PATH = Path("/opt/agora/store/catalog.json")
+AGORA_CONNECT_BIN = "/usr/local/bin/agora-connect"
+AGORA_LAUNCH_BIN = "/usr/local/bin/agora-launch"
+UPSTREAM_APPS_DIR = Path("/usr/share/applications")
+OVERRIDE_APPS_DIR = Path("/usr/local/share/applications")
+APT_LISTS_DIR = Path("/var/lib/apt/lists")
+
+APP_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+PKG_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9+.-]{0,127}$")
+DESKTOP_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+\.desktop$")
+UNIT_NAME_RE = re.compile(r"^[a-z0-9@._-]+\.service$")
+SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,47}$")
+
+
+def die(msg: str, code: int = 1) -> None:
+    print(f"agora-store-ctl: {msg}", file=sys.stderr, flush=True)
+    sys.exit(code)
+
+
+def require_root(action: str) -> None:
+    if os.geteuid() != 0:
+        die(f"action '{action}' requires root privileges (use pkexec or sudo)")
+
+
+def resolve_invoking_user() -> str:
+    pk_uid = os.environ.get("PKEXEC_UID", "").strip()
+    if pk_uid.isdigit() and int(pk_uid) != 0:
+        try:
+            return pwd.getpwuid(int(pk_uid)).pw_name
+        except KeyError:
+            pass
+    sudo_user = os.environ.get("SUDO_USER", "").strip()
+    if sudo_user and sudo_user != "root":
+        return sudo_user
+    try:
+        return pwd.getpwuid(1000).pw_name
+    except KeyError:
+        return "agora"
+
+
+def load_verified_catalog() -> dict:
+    try:
+        st = CATALOG_PATH.lstat()
+    except FileNotFoundError:
+        die(f"catalog not found: {CATALOG_PATH}")
+
+    if not stat.S_ISREG(st.st_mode):
+        die(f"catalog is not a regular file: {CATALOG_PATH}")
+    if st.st_uid != 0:
+        die(f"refusing untrusted catalog (not owned by root): {CATALOG_PATH}")
+    if st.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+        die(f"refusing insecure catalog (group/world writable): {CATALOG_PATH}")
+
+    try:
+        data = json.loads(CATALOG_PATH.read_text(encoding="utf-8"))
+    except Exception as exc:
+        die(f"failed to parse catalog: {exc}")
+
+    apps = data.get("apps")
+    if not isinstance(apps, dict):
+        die("invalid catalog: missing 'apps' mapping")
+    return apps
+
+
+def get_app(apps: dict, app_id: str) -> dict:
+    if not APP_ID_RE.fullmatch(app_id):
+        die(f"invalid app id: {app_id!r}")
+    app = apps.get(app_id)
+    if app is None:
+        die(f"unknown app id '{app_id}' (not in allowlisted catalog)")
+    return app
+
+
+def validated_packages(app_id: str, app: dict) -> list[str]:
+    pkgs = app.get("apt_packages", [])
+    if not isinstance(pkgs, list):
+        die(f"invalid apt_packages for '{app_id}'")
+    out: list[str] = []
+    for pkg in pkgs:
+        if not isinstance(pkg, str) or not PKG_NAME_RE.fullmatch(pkg):
+            die(f"invalid package name {pkg!r} in catalog for '{app_id}'")
+        out.append(pkg)
+    return out
+
+
+def is_pkg_installed(pkg: str) -> tuple[bool, str | None]:
+    res = subprocess.run(
+        ["/usr/bin/dpkg-query", "-W", "-f=${db:Status-Status}\t${Version}\n", pkg],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if res.returncode != 0:
+        return False, None
+    line = res.stdout.strip()
+    if "\t" not in line:
+        return False, None
+    status, ver = line.split("\t", 1)
+    return (status == "installed"), (ver if status == "installed" else None)
+
+
+def get_apt_policy_versions(pkg: str) -> tuple[str | None, str | None]:
+    res = subprocess.run(
+        ["/usr/bin/apt-cache", "policy", pkg],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    installed = None
+    candidate = None
+    for line in res.stdout.splitlines():
+        s = line.strip()
+        if s.startswith("Installed:"):
+            val = s.split(":", 1)[1].strip()
+            installed = None if val in ("(none)", "") else val
+        elif s.startswith("Candidate:"):
+            val = s.split(":", 1)[1].strip()
+            candidate = None if val in ("(none)", "") else val
+    return installed, candidate
+
+
+def apt_lists_stale(max_age_sec: int = 6 * 3600) -> bool:
+    if not APT_LISTS_DIR.is_dir():
+        return True
+    newest = 0.0
+    for p in APT_LISTS_DIR.iterdir():
+        if p.name.endswith("_Packages") or p.name.endswith("_InRelease"):
+            try:
+                newest = max(newest, p.stat().st_mtime)
+            except OSError:
+                pass
+    if newest == 0.0:
+        return True
+    return (time.time() - newest) > max_age_sec
+
+
+def run_in_netns(cmd: list[str]) -> None:
+    if not Path(AGORA_CONNECT_BIN).is_file():
+        die(f"agora-connect not found at {AGORA_CONNECT_BIN}")
+    full = [AGORA_CONNECT_BIN, "/usr/bin/env", "DEBIAN_FRONTEND=noninteractive", *cmd]
+    print(f">>> Running in agora-ns: {' '.join(cmd)}", flush=True)
+    res = subprocess.run(full, check=False)
+    if res.returncode != 0:
+        die(f"command failed with exit code {res.returncode}", res.returncode)
+
+
+def rewrite_desktop_content(raw: str, app_id: str) -> str:
+    lines = raw.splitlines()
+    out: list[str] = []
+    in_main_section = False
+    saw_dbus = False
+    saw_tryexec = False
+    saw_managed = False
+
+    def flush_missing_keys() -> None:
+        nonlocal saw_dbus, saw_tryexec, saw_managed
+        if in_main_section:
+            if not saw_dbus:
+                out.append("DBusActivatable=false")
+                saw_dbus = True
+            if not saw_tryexec:
+                out.append(f"TryExec={AGORA_LAUNCH_BIN}")
+                saw_tryexec = True
+            if not saw_managed:
+                out.append("X-Agora-Store-Managed=true")
+                out.append(f"X-Agora-App-Id={app_id}")
+                saw_managed = True
+
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            if in_main_section:
+                flush_missing_keys()
+            in_main_section = (stripped == "[Desktop Entry]")
+            out.append(line)
+            continue
+
+        if stripped.startswith("Exec="):
+            out.append(f"Exec={AGORA_LAUNCH_BIN} {app_id}")
+        elif in_main_section and stripped.startswith("TryExec="):
+            out.append(f"TryExec={AGORA_LAUNCH_BIN}")
+            saw_tryexec = True
+        elif in_main_section and stripped.startswith("DBusActivatable="):
+            out.append("DBusActivatable=false")
+            saw_dbus = True
+        elif in_main_section and stripped.startswith(("X-Agora-Store-Managed=", "X-Agora-App-Id=")):
+            continue
+        else:
+            out.append(line)
+
+    if in_main_section:
+        flush_missing_keys()
+
+    return "\n".join(out) + "\n"
+
+
+def update_desktop_db() -> None:
+    upd = shutil.which("update-desktop-database")
+    if upd and OVERRIDE_APPS_DIR.is_dir():
+        subprocess.run([upd, str(OVERRIDE_APPS_DIR)], check=False)
+
+
+def sync_desktop_overrides(app_id: str, app: dict) -> list[str]:
+    files = app.get("desktop_files", [])
+    if not files:
+        return []
+    OVERRIDE_APPS_DIR.mkdir(parents=True, exist_ok=True)
+    written: list[str] = []
+    for fname in files:
+        if not isinstance(fname, str) or not DESKTOP_NAME_RE.fullmatch(fname):
+            die(f"invalid desktop file name {fname!r} for '{app_id}'")
+        src = UPSTREAM_APPS_DIR / fname
+        if not src.is_file():
+            print(f"WARNING: upstream desktop file not found: {src}", file=sys.stderr, flush=True)
+            continue
+        dst = OVERRIDE_APPS_DIR / fname
+        content = rewrite_desktop_content(src.read_text(encoding="utf-8"), app_id)
+        dst.write_text(content, encoding="utf-8")
+        os.chmod(dst, 0o644)
+        written.append(str(dst))
+        print(f"Wrote sandboxed desktop override: {dst}", flush=True)
+    update_desktop_db()
+    return written
+
+
+def remove_desktop_overrides(app_id: str, app: dict) -> None:
+    files = app.get("desktop_files", [])
+    removed = False
+    for fname in files:
+        if not isinstance(fname, str) or not DESKTOP_NAME_RE.fullmatch(fname):
+            continue
+        dst = OVERRIDE_APPS_DIR / fname
+        if not dst.is_file():
+            continue
+        try:
+            text = dst.read_text(encoding="utf-8")
+        except Exception:
+            continue
+        if "X-Agora-Store-Managed=true" in text:
+            dst.unlink()
+            removed = True
+            print(f"Removed desktop override: {dst}", flush=True)
+    if removed:
+        update_desktop_db()
+
+
+def _unit_is_active(unit: str) -> bool:
+    if not unit or not UNIT_NAME_RE.fullmatch(unit):
+        return False
+    res = subprocess.run(
+        ["/usr/bin/systemctl", "is-active", unit],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return res.stdout.strip() == "active"
+
+
+def _set_published_service_registry(action: str, slug: str, title: str, desc: str) -> None:
+    """Register or unregister slug in agora_services as the invoking desktop user."""
+    user = resolve_invoking_user()
+    if action == "add":
+        code = (
+            "import sys, time; sys.path.insert(0, '/opt/agora/daemon'); "
+            "import agora_services as svc; "
+            "slug, title, desc = sys.argv[1], sys.argv[2], sys.argv[3]; "
+            "reg = svc.load_registry(); prev = reg.get(slug, {}); "
+            "reg[slug] = {'title': title, 'description': desc, "
+            "'socket': str(svc.expected_socket_path(slug)), "
+            "'enabled': True, 'quic_enabled': bool(prev.get('quic_enabled', True)), "
+            "'onion_enabled': bool(prev.get('onion_enabled', False)), "
+            "'created_at': int(prev.get('created_at') or time.time())}; "
+            "svc.save_registry(reg)"
+        )
+        args = [slug, title, desc]
+    else:
+        code = (
+            "import sys; sys.path.insert(0, '/opt/agora/daemon'); "
+            "import agora_services as svc; "
+            "slug = sys.argv[1]; reg = svc.load_registry(); "
+            "reg.pop(slug, None); svc.save_registry(reg)"
+        )
+        args = [slug]
+
+    res = subprocess.run(
+        ["/usr/sbin/runuser", "-u", user, "--", "/usr/bin/python3", "-c", code, *args],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if res.returncode != 0:
+        print(f"WARNING: registry update as {user} returned {res.returncode}: {res.stderr.strip()}", file=sys.stderr, flush=True)
+    else:
+        print(f"Updated agora_services registry ({action} '{slug}') as {user}.", flush=True)
+
+
+def _install_published_service(app_id: str, app: dict) -> None:
+    slug = str(app.get("service_slug", app_id))
+    if not SLUG_RE.fullmatch(slug):
+        die(f"invalid service_slug {slug!r} for '{app_id}'")
+    unit = str(app.get("systemd_unit", "")).strip()
+    if unit:
+        if not UNIT_NAME_RE.fullmatch(unit):
+            die(f"invalid systemd_unit {unit!r} for '{app_id}'")
+        print(f">>> Starting and enabling {unit}...", flush=True)
+        res = subprocess.run(["/usr/bin/systemctl", "enable", "--now", unit], check=False)
+        if res.returncode != 0:
+            die(f"failed to start {unit} (exit {res.returncode})", res.returncode)
+    _set_published_service_registry(
+        "add",
+        slug,
+        str(app.get("name", slug)),
+        str(app.get("summary", "")),
+    )
+    sock = Path(app.get("socket_path", f"/run/agora-services/{slug}.sock"))
+    print(f"Service '{slug}' ready (socket exists={sock.exists()} at {sock}).", flush=True)
+
+
+def _remove_published_service(app_id: str, app: dict) -> None:
+    slug = str(app.get("service_slug", app_id))
+    if not SLUG_RE.fullmatch(slug):
+        die(f"invalid service_slug {slug!r} for '{app_id}'")
+    _set_published_service_registry("remove", slug, "", "")
+    unit = str(app.get("systemd_unit", "")).strip()
+    if unit:
+        if not UNIT_NAME_RE.fullmatch(unit):
+            die(f"invalid systemd_unit {unit!r} for '{app_id}'")
+        print(f">>> Stopping and disabling {unit}...", flush=True)
+        res = subprocess.run(["/usr/bin/systemctl", "disable", "--now", unit], check=False)
+        if res.returncode != 0:
+            die(f"failed to stop {unit} (exit {res.returncode})", res.returncode)
+    print(f"Service '{slug}' stopped and unregistered.", flush=True)
+
+
+def app_status_dict(app_id: str, app: dict) -> dict:
+    app_type = app.get("type", "desktop")
+    entry = {
+        "id": app_id,
+        "name": app.get("name", app_id),
+        "summary": app.get("summary", ""),
+        "category": app.get("category", "Other"),
+        "type": app_type,
+        "net_mode": app.get("net_mode", "none"),
+        "icon": app.get("icon", "application-x-executable"),
+        "gui": bool(app.get("gui", True)),
+        "audio": bool(app.get("audio", False)),
+        "gpu": bool(app.get("gpu", False)),
+        "installed": False,
+        "upgradable": False,
+        "installed_version": None,
+        "candidate_version": None,
+        "desktop_override_active": False,
+    }
+
+    if app_type == "published-service":
+        slug = app.get("service_slug", app_id)
+        sock = Path(app.get("socket_path", f"/run/agora-services/{slug}.sock"))
+        unit = str(app.get("systemd_unit", "")).strip()
+        unit_active = _unit_is_active(unit) if unit else False
+        sock_exists = sock.exists()
+        entry["service_slug"] = slug
+        entry["socket_path"] = str(sock)
+        entry["systemd_unit"] = unit
+        entry["unit_active"] = unit_active
+        entry["socket_exists"] = sock_exists
+        entry["installed"] = sock_exists or unit_active
+        return entry
+
+    pkgs = validated_packages(app_id, app)
+    if not pkgs:
+        return entry
+
+    all_installed = True
+    any_upgradable = False
+    primary_inst = None
+    primary_cand = None
+
+    for idx, pkg in enumerate(pkgs):
+        inst, ver = is_pkg_installed(pkg)
+        if not inst:
+            all_installed = False
+        pol_inst, pol_cand = get_apt_policy_versions(pkg)
+        if idx == 0:
+            primary_inst = ver or pol_inst
+            primary_cand = pol_cand
+        if inst and pol_inst and pol_cand and pol_inst != pol_cand:
+            any_upgradable = True
+
+    entry["installed"] = all_installed
+    entry["upgradable"] = all_installed and any_upgradable
+    entry["installed_version"] = primary_inst
+    entry["candidate_version"] = primary_cand
+
+    desktop_files = app.get("desktop_files", [])
+    if desktop_files:
+        entry["desktop_override_active"] = all(
+            (OVERRIDE_APPS_DIR / f).is_file() for f in desktop_files
+        )
+    return entry
+
+
+def cmd_status(apps: dict, as_json: bool) -> None:
+    results = [app_status_dict(aid, app) for aid, app in apps.items()]
+    if as_json:
+        print(json.dumps({"apps": results}, indent=2))
+        return
+    for item in results:
+        if item["type"] == "published-service":
+            state = "active" if item["installed"] else "stopped"
+            extra = f" (unit={item.get('systemd_unit') or '-'}, sock={'live' if item.get('socket_exists') else 'missing'})"
+            print(f"{item['id']:16} {item['net_mode']:18} {state}{extra}")
+            continue
+        state = "installed" if item["installed"] else "not-installed"
+        if item["upgradable"]:
+            state += f" (update: {item['installed_version']} -> {item['candidate_version']})"
+        elif item["installed_version"]:
+            state += f" ({item['installed_version']})"
+        ov = " [sandboxed .desktop]" if item["desktop_override_active"] else ""
+        print(f"{item['id']:16} {item['net_mode']:18} {state}{ov}")
+
+
+def cmd_refresh() -> None:
+    require_root("refresh")
+    run_in_netns(["/usr/bin/apt-get", "-o", "Dpkg::Use-Pty=0", "update"])
+
+
+def cmd_install(apps: dict, app_id: str) -> None:
+    require_root("install")
+    app = get_app(apps, app_id)
+    if app.get("type") == "published-service":
+        _install_published_service(app_id, app)
+        return
+    pkgs = validated_packages(app_id, app)
+    if not pkgs:
+        die(f"'{app_id}' has no apt_packages defined")
+    if apt_lists_stale():
+        run_in_netns(["/usr/bin/apt-get", "-o", "Dpkg::Use-Pty=0", "update"])
+    run_in_netns(["/usr/bin/apt-get", "-o", "Dpkg::Use-Pty=0", "install", "-y", "--", *pkgs])
+    sync_desktop_overrides(app_id, app)
+
+
+def cmd_remove(apps: dict, app_id: str) -> None:
+    require_root("remove")
+    app = get_app(apps, app_id)
+    if app.get("type") == "published-service":
+        _remove_published_service(app_id, app)
+        return
+    pkgs = validated_packages(app_id, app)
+    if not pkgs:
+        die(f"'{app_id}' has no apt_packages defined")
+    remove_desktop_overrides(app_id, app)
+    run_in_netns(["/usr/bin/apt-get", "-o", "Dpkg::Use-Pty=0", "remove", "-y", "--", *pkgs])
+
+
+def cmd_update(apps: dict, app_id: str | None) -> None:
+    require_root("update")
+    target_ids = [app_id] if app_id else list(apps.keys())
+    pkgs_to_upgrade: list[str] = []
+    touched_ids: list[str] = []
+
+    for aid in target_ids:
+        app = get_app(apps, aid)
+        if app.get("type") == "published-service":
+            continue
+        pkgs = validated_packages(aid, app)
+        installed_pkgs = [p for p in pkgs if is_pkg_installed(p)[0]]
+        if installed_pkgs:
+            pkgs_to_upgrade.extend(installed_pkgs)
+            touched_ids.append(aid)
+
+    if not pkgs_to_upgrade:
+        print("No installed catalog packages to update.", flush=True)
+        return
+
+    unique_pkgs = list(dict.fromkeys(pkgs_to_upgrade))
+    run_in_netns(["/usr/bin/apt-get", "-o", "Dpkg::Use-Pty=0", "update"])
+    run_in_netns(["/usr/bin/apt-get", "-o", "Dpkg::Use-Pty=0", "install", "-y", "--only-upgrade", "--", *unique_pkgs])
+    for aid in touched_ids:
+        sync_desktop_overrides(aid, apps[aid])
+
+
+def cmd_sync_desktop(apps: dict, app_id: str | None) -> None:
+    require_root("sync-desktop")
+    target_ids = [app_id] if app_id else list(apps.keys())
+    for aid in target_ids:
+        app = get_app(apps, aid)
+        if app.get("type") == "published-service":
+            continue
+        pkgs = validated_packages(aid, app)
+        if pkgs and all(is_pkg_installed(p)[0] for p in pkgs):
+            sync_desktop_overrides(aid, app)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Agora-Store privileged package and sandbox helper.")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    p_status = sub.add_parser("status", help="Show install/update status for all catalog items")
+    p_status.add_argument("--json", action="store_true", help="Output JSON")
+
+    sub.add_parser("refresh", help="Run apt-get update inside agora-ns")
+
+    p_inst = sub.add_parser("install", help="Install an allowlisted catalog app or enable a bundled service")
+    p_inst.add_argument("app_id")
+
+    p_rem = sub.add_parser("remove", help="Remove an allowlisted catalog app or disable a bundled service")
+    p_rem.add_argument("app_id")
+
+    p_upd = sub.add_parser("update", help="Upgrade installed allowlisted catalog apps (--only-upgrade)")
+    p_upd.add_argument("app_id", nargs="?", default=None)
+
+    p_sync = sub.add_parser("sync-desktop", help="Write sandboxed .desktop overrides for installed apps")
+    p_sync.add_argument("app_id", nargs="?", default=None)
+
+    args = parser.parse_args()
+    apps = load_verified_catalog()
+
+    if args.cmd == "status":
+        cmd_status(apps, args.json)
+    elif args.cmd == "refresh":
+        cmd_refresh()
+    elif args.cmd == "install":
+        cmd_install(apps, args.app_id)
+    elif args.cmd == "remove":
+        cmd_remove(apps, args.app_id)
+    elif args.cmd == "update":
+        cmd_update(apps, args.app_id)
+    elif args.cmd == "sync-desktop":
+        cmd_sync_desktop(apps, args.app_id)
+
+
+if __name__ == "__main__":
+    main()
