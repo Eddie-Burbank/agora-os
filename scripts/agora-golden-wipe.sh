@@ -60,6 +60,7 @@ systemctl disable --now agora-onion.service 2>/dev/null || true
 systemctl disable --now nginx.service 2>/dev/null || true
 pkill -x tor 2>/dev/null || true
 systemctl stop agora-daemon.service 2>/dev/null || true
+systemctl stop agora-daemon.service.d 2>/dev/null || true
 
 echo "[2/7] Scrubbing WireGuard profiles, Wi-Fi credentials, node/.onion keys, services, and SQLite DBs..."
 rm -rf /var/lib/agora/vpn/profiles/* /var/lib/agora/vpn/state.json
@@ -73,6 +74,7 @@ rm -rf /var/lib/agora/backups/* 2>/dev/null || true
 rm -f /run/agora-services/*.sock 2>/dev/null || true
 find /var/lib/agora -maxdepth 2 \
     \( -name "*.db" -o -name "*.db-wal" -o -name "*.db-shm" -o -name "*.sqlite*" \) -delete
+find /var/lib/agora -type f \( -name 'secret.key' -o -name 'secret.key.*' \) -size 0c -delete
 
 echo "[3/7] Scrubbing ${AGORA_HOME} user state, sandboxes, backups, browser profiles, Tor bundle, caches, and stray .conf files..."
 rm -rf \
