@@ -61,6 +61,18 @@ systemctl disable --now nginx.service 2>/dev/null || true
 pkill -x tor 2>/dev/null || true
 systemctl stop agora-daemon.service 2>/dev/null || true
 systemctl stop agora-daemon.service.d 2>/dev/null || true
+systemctl disable --now \
+    agora-paste.service \
+    agora-drop.service \
+    agora-board.service \
+    agora-card.service 2>/dev/null || true
+systemctl disable --now \
+    agora-blog.service \
+    agora-gallery.service \
+    agora-wiki.service \
+    agora-poll.service \
+    agora-git.service \
+    agora-bookmarks.service 2>/dev/null || true
 
 echo "[2/7] Scrubbing WireGuard profiles, Wi-Fi credentials, node/.onion keys, services, and SQLite DBs..."
 rm -rf /var/lib/agora/vpn/profiles/* /var/lib/agora/vpn/state.json
@@ -70,6 +82,10 @@ rm -rf /var/lib/agora/node/*
 rm -rf /var/lib/agora/sites/* 2>/dev/null || true
 rm -rf /var/lib/agora/services/* /var/lib/agora/services.json /var/lib/agora/onions.json 2>/dev/null || true
 rm -rf /var/lib/agora/onion/* /var/lib/agora-onion/* /run/agora-onion/* 2>/dev/null || true
+rm -rf /var/lib/agora/drop/inbox/* /var/lib/agora/drop/outbox/* 2>/dev/null || true
+rm -rf /var/lib/agora/blog/* /var/lib/agora/gallery/* /var/lib/agora/wiki/* \
+       /var/lib/agora/poll/* /var/lib/agora/git/* /var/lib/agora/bookmarks/* 2>/dev/null || true
+rm -rf /var/lib/agora/board/* 2>/dev/null || true
 rm -rf /var/lib/agora/backups/* 2>/dev/null || true
 rm -f /run/agora-services/*.sock 2>/dev/null || true
 find /var/lib/agora -maxdepth 2 \
