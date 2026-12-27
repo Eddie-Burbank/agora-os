@@ -1,0 +1,40 @@
+[Unit]
+Description=Agora OS Caged Tor Onion Service Publisher (Zero-TCP, agora-ns)
+After=agora-cage.service agora-daemon.service
+Wants=agora-cage.service
+
+[Service]
+Type=simple
+User=debian-tor
+Group=debian-tor
+SupplementaryGroups=agora-svc
+NetworkNamespacePath=/run/netns/agora-ns
+BindReadOnlyPaths=-/etc/netns/agora-ns/resolv.conf:/etc/resolv.conf
+
+ExecStartPre=+/usr/local/sbin/agora-onion render
+ExecStart=/usr/bin/tor --defaults-torrc /dev/null -f /run/agora-onion/torrc
+ExecReload=/bin/kill -HUP $MAINPID
+
+Restart=on-failure
+RestartSec=5s
+
+NoNewPrivileges=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=true
+RestrictSUIDSGID=true
+LockPersonality=true
+SystemCallArchitectures=native
+ReadWritePaths=/var/lib/agora/tor-data /var/lib/agora/tor-services /run/agora-services /run/agora-onion
+
+[Install]
+WantedBy=multi-user.target

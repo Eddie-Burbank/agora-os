@@ -1,0 +1,1 @@
+%agora ALL=(root) NOPASSWD: /usr/local/sbin/agora-onion sync, /usr/local/sbin/agora-onion sync --json, /usr/local/sbin/agora-onion status, /usr/local/sbin/agora-onion status --json, /usr/local/sbin/agora-onion purge *

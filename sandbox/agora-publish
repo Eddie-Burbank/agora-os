@@ -1,14 +1,27 @@
 #!/usr/bin/env python3
-"""Agora OS Service Publisher CLI — manage air-gapped Unix-socket services."""
+"""Agora OS Service Publisher CLI — manage air-gapped Unix-socket services (QUIC + Tor .onion)."""
 
 import argparse
 import json
 import socket
+import subprocess
 import sys
 import time
 
 sys.path.insert(0, "/opt/agora/daemon")
 import agora_services as svc
+
+ONION_BIN = "/usr/local/sbin/agora-onion"
+
+
+def _sync_onion() -> int:
+    res = subprocess.run(["sudo", "-n", ONION_BIN, "sync"], text=True, check=False)
+    if res.returncode != 0:
+        print(
+            "WARNING: Could not sync agora-onion.service automatically. Run: sudo /usr/local/sbin/agora-onion sync",
+            file=sys.stderr,
+        )
+    return res.returncode
 
 
 def cmd_list(args) -> int:
@@ -35,45 +48,58 @@ def cmd_list(args) -> int:
         print(json.dumps(items, indent=2))
         return 0
     if not items:
-        print("No published services registered. Add one with: agora-publish add <slug> --title \"...\"")
+        print('No published services registered. Add one with: agora-publish add <slug> --title "..."')
         return 0
-    print(f"{'SLUG':<20} {'ENABLED':<8} {'SOCKET':<8} {'TITLE'}")
-    print("-" * 68)
+    print(f"{'SLUG':<18} {'ON':<3} {'QUIC':<4} {'ONION':<5} {'SOCK':<7} {'TITLE / ONION'}")
+    print("-" * 82)
     for item in items:
-        en = "yes" if item["enabled"] else "no"
-        live = "LIVE" if item["live"] else "offline"
-        print(f"{item['slug']:<20} {en:<8} {live:<8} {item['title']}")
+        en = "yes" if item.get("enabled", True) else "no"
+        q = "yes" if item.get("quic_enabled", True) else "no"
+        o = "yes" if item.get("onion_enabled", False) else "no"
+        live = "LIVE" if item.get("live") else "off"
+        title = item.get("title", "")
+        onion_addr = item.get("onion_address") or ""
+        extra = f"  [{onion_addr}]" if onion_addr else ""
+        print(f"{item['slug']:<18} {en:<3} {q:<4} {o:<5} {live:<7} {title}{extra}")
     return 0
 
 
 def cmd_add(args) -> int:
     slug = svc.validate_slug(args.slug)
     sock_path = svc.expected_socket_path(slug)
+    quic_enabled = False if args.no_quic else True
+    onion_enabled = bool(args.onion)
     reg = svc.load_registry()
     reg[slug] = {
         "title": args.title or slug,
         "description": args.description or "",
         "socket": str(sock_path),
         "enabled": not args.disabled,
+        "quic_enabled": quic_enabled,
+        "onion_enabled": onion_enabled,
         "created_at": int(time.time()),
     }
     svc.save_registry(reg)
     live = "LIVE" if svc.is_socket_live(sock_path) else "offline (waiting for app to bind)"
     print(f"[+] Registered service '{slug}'")
     print(f"    Socket : {sock_path} ({live})")
-    print(f"    Enabled: {reg[slug]['enabled']}")
+    print(f"    Enabled: {reg[slug]['enabled']} | QUIC: {quic_enabled} | .onion: {onion_enabled}")
+    if onion_enabled:
+        _sync_onion()
     return 0
 
 
-def cmd_set_enabled(slug_arg: str, enabled: bool) -> int:
+def cmd_set_flag(slug_arg: str, key: str, value: bool, *, sync_onion: bool = False) -> int:
     slug = svc.validate_slug(slug_arg)
     reg = svc.load_registry()
     if slug not in reg:
         print(f"Service '{slug}' not found.", file=sys.stderr)
         return 1
-    reg[slug]["enabled"] = enabled
+    reg[slug][key] = value
     svc.save_registry(reg)
-    print(f"[+] Service '{slug}' {'enabled' if enabled else 'disabled'}.")
+    print(f"[+] Service '{slug}': {key}={value}.")
+    if sync_onion:
+        _sync_onion()
     return 0
 
 
@@ -83,9 +109,36 @@ def cmd_remove(args) -> int:
     if slug not in reg:
         print(f"Service '{slug}' not found.", file=sys.stderr)
         return 1
+    had_onion = bool(reg[slug].get("onion_enabled", False))
     del reg[slug]
     svc.save_registry(reg)
     print(f"[+] Removed service '{slug}' from registry.")
+    if had_onion:
+        _sync_onion()
+    return 0
+
+
+def cmd_onion_status(args) -> int:
+    res = subprocess.run(
+        ["sudo", "-n", ONION_BIN, "status", "--json"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if res.returncode != 0:
+        print(res.stderr.strip() or "Failed to query agora-onion status.", file=sys.stderr)
+        return 1
+    if args.json:
+        print(res.stdout.strip())
+        return 0
+    data = json.loads(res.stdout)
+    print(f"agora-onion.service: {data.get('unit_state')} ({data.get('unit_enabled')})")
+    onions = data.get("onions") or {}
+    if onions:
+        for slug, host in sorted(onions.items()):
+            print(f"  {slug:<20} http://{host}")
+    else:
+        print("  (no active .onion services)")
     return 0
 
 
@@ -151,15 +204,15 @@ def main() -> int:
     p_add.add_argument("--title", default="", help="Display title")
     p_add.add_argument("--description", default="", help="Short description")
     p_add.add_argument("--disabled", action="store_true", help="Register in disabled state")
+    p_add.add_argument("--no-quic", action="store_true", help="Disable Agoranet QUIC tunneling for this service")
+    p_add.add_argument("--onion", action="store_true", help="Enable Tor v3 .onion mirroring for this service")
 
-    p_en = sub.add_parser("enable", help="Enable a registered service")
-    p_en.add_argument("slug")
+    for name in ("enable", "disable", "quic-on", "quic-off", "onion-on", "onion-off", "remove"):
+        p = sub.add_parser(name)
+        p.add_argument("slug")
 
-    p_dis = sub.add_parser("disable", help="Disable a registered service")
-    p_dis.add_argument("slug")
-
-    p_rm = sub.add_parser("remove", help="Unregister a service")
-    p_rm.add_argument("slug")
+    p_ost = sub.add_parser("onion-status", help="Show caged Tor onion service status & hostnames")
+    p_ost.add_argument("--json", action="store_true")
 
     p_probe = sub.add_parser("probe", help="Test HTTP GET through svc-bridge (local, self, or peer ticket)")
     p_probe.add_argument("slug")
@@ -172,11 +225,21 @@ def main() -> int:
     if args.cmd == "add":
         return cmd_add(args)
     if args.cmd == "enable":
-        return cmd_set_enabled(args.slug, True)
+        return cmd_set_flag(args.slug, "enabled", True, sync_onion=True)
     if args.cmd == "disable":
-        return cmd_set_enabled(args.slug, False)
+        return cmd_set_flag(args.slug, "enabled", False, sync_onion=True)
+    if args.cmd == "quic-on":
+        return cmd_set_flag(args.slug, "quic_enabled", True)
+    if args.cmd == "quic-off":
+        return cmd_set_flag(args.slug, "quic_enabled", False)
+    if args.cmd == "onion-on":
+        return cmd_set_flag(args.slug, "onion_enabled", True, sync_onion=True)
+    if args.cmd == "onion-off":
+        return cmd_set_flag(args.slug, "onion_enabled", False, sync_onion=True)
     if args.cmd == "remove":
         return cmd_remove(args)
+    if args.cmd == "onion-status":
+        return cmd_onion_status(args)
     if args.cmd == "probe":
         return cmd_probe(args)
     return 1

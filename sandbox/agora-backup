@@ -1,0 +1,917 @@
+#!/usr/bin/python3 -I
+"""Agora OS Encrypted Identity Backup & Restore Tool (Scrypt + Chunked AES-256-GCM)."""
+
+from __future__ import annotations
+
+import argparse
+import getpass
+import grp
+import hashlib
+import io
+import json
+import os
+import pwd
+import re
+import shutil
+import sqlite3
+import stat
+import struct
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
+
+MAGIC = b"AGORABK1"
+HEADER_FMT = ">8s16sBBBB12s"
+HEADER_SIZE = struct.calcsize(HEADER_FMT)
+CHUNK_HDR_FMT = ">IB"
+CHUNK_HDR_SIZE = struct.calcsize(CHUNK_HDR_FMT)
+CHUNK_SIZE = 256 * 1024
+GCM_TAG_SIZE = 16
+
+DEFAULT_SCRYPT_N_EXP = 17  # N = 131072 (~128 MiB)
+DEFAULT_SCRYPT_R = 8
+DEFAULT_SCRYPT_P = 1
+MIN_PASSPHRASE_LEN = 8
+
+AGORA_USER = "agora"
+AGORA_NET_USER = "agora-net"
+AGORA_GROUP = "agora"
+AGORA_HOME = Path(f"/home/{AGORA_USER}")
+VAR_AGORA = Path("/var/lib/agora")
+NODE_DIR = VAR_AGORA / "node"
+MAIL_DIR = VAR_AGORA / "mail"
+SITES_DIR = VAR_AGORA / "sites"
+SERVICES_DIR = VAR_AGORA / "services"
+TOR_SERVICES_DIR = VAR_AGORA / "tor-services"
+CONFIG_DIR = AGORA_HOME / ".config" / "agora"
+PUBLIC_DIR = AGORA_HOME / "Agora"
+
+ALLOWED_EXPORT_ROOTS = (
+    AGORA_HOME,
+    Path("/media"),
+    Path("/mnt"),
+    Path("/tmp"),
+)
+
+SAFE_DB_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,120}\.db$")
+SAFE_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,47}$")
+SAFE_NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
+
+
+class BackupError(Exception):
+    pass
+
+
+def _derive_key(passphrase: str, salt: bytes, n_exp: int, r: int, p: int) -> bytes:
+    kdf = Scrypt(salt=salt, length=32, n=1 << n_exp, r=r, p=p)
+    return kdf.derive(passphrase.encode("utf-8"))
+
+
+def _chunk_nonce(base_nonce: bytes, idx: int) -> bytes:
+    if idx < 0 or idx >= 0xFFFFFFFF:
+        raise BackupError("Archive chunk limit exceeded")
+    tail = int.from_bytes(base_nonce[8:], "big") ^ idx
+    return base_nonce[:8] + tail.to_bytes(4, "big")
+
+
+class _EncryptedWriter(io.RawIOBase):
+    """Streaming chunked AES-256-GCM writer."""
+
+    def __init__(self, raw_file, passphrase: str):
+        self._f = raw_file
+        salt = os.urandom(16)
+        self._base_nonce = os.urandom(12)
+        self._header = struct.pack(
+            HEADER_FMT,
+            MAGIC,
+            salt,
+            DEFAULT_SCRYPT_N_EXP,
+            DEFAULT_SCRYPT_R,
+            DEFAULT_SCRYPT_P,
+            0,
+            self._base_nonce,
+        )
+        key = _derive_key(passphrase, salt, DEFAULT_SCRYPT_N_EXP, DEFAULT_SCRYPT_R, DEFAULT_SCRYPT_P)
+        self._aead = AESGCM(key)
+        self._buf = bytearray()
+        self._idx = 0
+        self._finished = False
+        self._f.write(self._header)
+
+    def writable(self) -> bool:
+        return True
+
+    def _emit_chunk(self, data: bytes, flags: int) -> None:
+        nonce = _chunk_nonce(self._base_nonce, self._idx)
+        aad = self._header + struct.pack(CHUNK_HDR_FMT, self._idx, flags)
+        ct = self._aead.encrypt(nonce, data, aad)
+        self._f.write(struct.pack(CHUNK_HDR_FMT, len(ct), flags))
+        self._f.write(ct)
+        self._idx += 1
+
+    def write(self, b) -> int:
+        if self._finished:
+            raise BackupError("Write after finish")
+        view = memoryview(b).tobytes()
+        self._buf.extend(view)
+        while len(self._buf) >= CHUNK_SIZE:
+            chunk = bytes(self._buf[:CHUNK_SIZE])
+            del self._buf[:CHUNK_SIZE]
+            self._emit_chunk(chunk, 0)
+        return len(view)
+
+    def finish(self) -> None:
+        if self._finished:
+            return
+        self._finished = True
+        final_data = bytes(self._buf)
+        self._buf.clear()
+        self._emit_chunk(final_data, 1)
+        self._f.flush()
+
+
+class _EncryptedReader(io.RawIOBase):
+    """Streaming chunked AES-256-GCM reader with strict truncation/order verification."""
+
+    def __init__(self, raw_file, passphrase: str):
+        self._f = raw_file
+        header = self._read_exact(HEADER_SIZE)
+        if len(header) != HEADER_SIZE:
+            raise BackupError("File is too small to be an Agora backup archive")
+        magic, salt, n_exp, r, p, reserved, base_nonce = struct.unpack(HEADER_FMT, header)
+        if magic != MAGIC or reserved != 0:
+            raise BackupError("Invalid backup format (not an AGORABK1 archive)")
+        if not (14 <= n_exp <= 20 and 1 <= r <= 16 and 1 <= p <= 8):
+            raise BackupError("Unsupported KDF parameters in backup header")
+        self._header = header
+        self._base_nonce = base_nonce
+        key = _derive_key(passphrase, salt, n_exp, r, p)
+        self._aead = AESGCM(key)
+        self._buf = bytearray()
+        self._idx = 0
+        self.eof = False
+
+    def readable(self) -> bool:
+        return True
+
+    def _read_exact(self, n: int) -> bytes:
+        out = bytearray()
+        while len(out) < n:
+            part = self._f.read(n - len(out))
+            if not part:
+                break
+            out.extend(part)
+        return bytes(out)
+
+    def _next_chunk(self) -> bool:
+        if self.eof:
+            return False
+        chdr = self._read_exact(CHUNK_HDR_SIZE)
+        if len(chdr) != CHUNK_HDR_SIZE:
+            raise BackupError("Archive truncated before final authenticated chunk")
+        ct_len, flags = struct.unpack(CHUNK_HDR_FMT, chdr)
+        if flags not in (0, 1) or ct_len < GCM_TAG_SIZE or ct_len > (CHUNK_SIZE + GCM_TAG_SIZE):
+            raise BackupError("Corrupted chunk header in backup archive")
+        ct = self._read_exact(ct_len)
+        if len(ct) != ct_len:
+            raise BackupError("Archive truncated inside encrypted chunk")
+        nonce = _chunk_nonce(self._base_nonce, self._idx)
+        aad = self._header + struct.pack(CHUNK_HDR_FMT, self._idx, flags)
+        try:
+            pt = self._aead.decrypt(nonce, ct, aad)
+        except InvalidTag as exc:
+            raise BackupError("Decryption failed: wrong passphrase or corrupted archive") from exc
+        self._idx += 1
+        self._buf.extend(pt)
+        if flags == 1:
+            trailing = self._f.read(1)
+            if trailing:
+                raise BackupError("Unexpected trailing data after final authenticated chunk")
+            self.eof = True
+        return True
+
+    def read(self, size: int = -1) -> bytes:
+        if size is None or size < 0:
+            while not self.eof:
+                self._next_chunk()
+            out = bytes(self._buf)
+            self._buf.clear()
+            return out
+        if size == 0:
+            return b""
+        while len(self._buf) < size and not self.eof:
+            self._next_chunk()
+        out = bytes(self._buf[:size])
+        del self._buf[:size]
+        return out
+
+    def drain_verify_eof(self) -> None:
+        while not self.eof:
+            self._next_chunk()
+
+
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        while True:
+            chunk = f.read(65536)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _endpoint_id_from_key(secret_bytes: bytes) -> str:
+    if len(secret_bytes) != 32:
+        raise BackupError(f"Invalid secret.key length: expected 32 bytes, got {len(secret_bytes)}")
+    pub = Ed25519PrivateKey.from_private_bytes(secret_bytes).public_key().public_bytes_raw()
+    return pub.hex()
+
+
+def _uid_gid(user: str, group: str) -> tuple[int, int]:
+    return pwd.getpwnam(user).pw_uid, grp.getgrnam(group).gr_gid
+
+
+def _snapshot_sqlite_as_agora_net(src_db: Path, dest_db: Path) -> None:
+    """Take a consistent online SQLite snapshot under agora-net:agora euid/egid."""
+    uid, gid = _uid_gid(AGORA_NET_USER, AGORA_GROUP)
+    data: bytes | None = None
+    os.setegid(gid)
+    os.seteuid(uid)
+    try:
+        src = sqlite3.connect(str(src_db), timeout=10.0)
+        try:
+            mem = sqlite3.connect(":memory:")
+            try:
+                src.backup(mem)
+                data = mem.serialize()
+            finally:
+                mem.close()
+        finally:
+            src.close()
+    finally:
+        os.seteuid(0)
+        os.setegid(0)
+
+    assert data is not None
+    dest_db.parent.mkdir(parents=True, exist_ok=True)
+    dest_db.write_bytes(data)
+
+
+def _check_sqlite_integrity(db_path: Path) -> None:
+    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    try:
+        row = conn.execute("PRAGMA quick_check").fetchone()
+        if not row or str(row[0]).lower() != "ok":
+            raise BackupError(f"SQLite integrity check failed for {db_path.name}: {row}")
+    finally:
+        conn.close()
+
+
+def _read_passphrase(*, stdin_mode: bool, confirm: bool) -> str:
+    if stdin_mode:
+        raw = sys.stdin.readline()
+        pw = raw.rstrip("\r\n")
+        if confirm and len(pw) < MIN_PASSPHRASE_LEN:
+            raise BackupError(f"Passphrase must be at least {MIN_PASSPHRASE_LEN} characters")
+        if not pw:
+            raise BackupError("Empty passphrase received on stdin")
+        return pw
+
+    pw = getpass.getpass("Backup passphrase: ")
+    if confirm:
+        if len(pw) < MIN_PASSPHRASE_LEN:
+            raise BackupError(f"Passphrase must be at least {MIN_PASSPHRASE_LEN} characters")
+        pw2 = getpass.getpass("Confirm passphrase: ")
+        if pw != pw2:
+            raise BackupError("Passphrases do not match")
+    if not pw:
+        raise BackupError("Passphrase cannot be empty")
+    return pw
+
+
+def _validate_export_dest(out_arg: str) -> Path:
+    out_path = Path(out_arg).expanduser()
+    if out_path.is_symlink():
+        raise BackupError(f"Refusing to write to symlink destination: {out_path}")
+    if out_path.exists() and out_path.is_dir():
+        raise BackupError(f"Destination is a directory: {out_path}")
+    parent = out_path.parent.resolve()
+    if not parent.exists() or not parent.is_dir():
+        raise BackupError(f"Destination directory does not exist: {parent}")
+    if not any(parent == root or parent.is_relative_to(root) for root in ALLOWED_EXPORT_ROOTS):
+        allowed = ", ".join(str(r) for r in ALLOWED_EXPORT_ROOTS)
+        raise BackupError(f"Export destination must be inside one of: {allowed}")
+    return parent / out_path.name
+
+
+def _is_allowed_member(rel: str, *, allow_public: bool) -> bool:
+    if not rel or rel.startswith("/") or "\\" in rel:
+        return False
+    parts = Path(rel).parts
+    if any(part in ("", ".", "..") for part in parts):
+        return False
+
+    if rel in ("manifest.json", "node/secret.key", "node/index.db", "mail/mail.db", "services/services.json"):
+        return True
+    if len(parts) == 2 and parts[0] == "sites" and SAFE_DB_RE.match(parts[1]):
+        return True
+    if (
+        len(parts) == 3
+        and parts[0] == "tor_services"
+        and SAFE_SLUG_RE.match(parts[1])
+        and SAFE_NAME_RE.match(parts[2])
+    ):
+        return True
+    if len(parts) >= 2 and parts[0] == "config":
+        return True
+    if allow_public and len(parts) >= 2 and parts[0] == "public":
+        return True
+    return False
+
+
+def _collect_regular_tree(src_root: Path, dst_root: Path, *, max_file_bytes: int | None = None) -> list[str]:
+    copied: list[str] = []
+    if not src_root.exists() or not src_root.is_dir():
+        return copied
+    for dirpath, dirnames, filenames in os.walk(src_root, followlinks=False):
+        dp = Path(dirpath)
+        # Do not traverse symlinked directories
+        dirnames[:] = [d for d in sorted(dirnames) if not (dp / d).is_symlink()]
+        for fname in sorted(filenames):
+            fpath = dp / fname
+            if fpath.is_symlink():
+                continue
+            try:
+                st = os.lstat(fpath)
+            except OSError:
+                continue
+            if not stat.S_ISREG(st.st_mode):
+                continue
+            if max_file_bytes is not None and st.st_size > max_file_bytes:
+                continue
+            rel = fpath.relative_to(src_root)
+            target = dst_root / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(fpath, target)
+            copied.append(rel.as_posix())
+    return copied
+
+
+def cmd_export(args) -> dict:
+    out_path = _validate_export_dest(args.out)
+    secret_path = NODE_DIR / "secret.key"
+    if not secret_path.is_file() or secret_path.is_symlink():
+        raise BackupError(f"Node secret key not found at {secret_path}")
+
+    passphrase = _read_passphrase(stdin_mode=args.passphrase_stdin, confirm=True)
+
+    stage = Path(tempfile.mkdtemp(prefix="agora-backup-export-", dir="/dev/shm"))
+    os.chmod(stage, 0o700)
+    tmp_out: Path | None = None
+    try:
+        secret_bytes = secret_path.read_bytes()
+        endpoint_id = _endpoint_id_from_key(secret_bytes)
+
+        # 1. Node identity + index.db
+        (stage / "node").mkdir(mode=0o700)
+        (stage / "node" / "secret.key").write_bytes(secret_bytes)
+        index_db = NODE_DIR / "index.db"
+        if index_db.is_file() and not index_db.is_symlink():
+            _snapshot_sqlite_as_agora_net(index_db, stage / "node" / "index.db")
+
+        # 2. Mail DB
+        mail_db = MAIL_DIR / "mail.db"
+        if mail_db.is_file() and not mail_db.is_symlink():
+            _snapshot_sqlite_as_agora_net(mail_db, stage / "mail" / "mail.db")
+
+        # 3. Site SQLite DBs
+        site_dbs: list[str] = []
+        if SITES_DIR.is_dir():
+            for entry in sorted(SITES_DIR.iterdir()):
+                if entry.is_symlink() or not entry.is_file():
+                    continue
+                if not SAFE_DB_RE.match(entry.name):
+                    continue
+                _snapshot_sqlite_as_agora_net(entry, stage / "sites" / entry.name)
+                site_dbs.append(entry.name)
+
+        # 4. Published Services registry
+        svc_json = SERVICES_DIR / "services.json"
+        if svc_json.is_file() and not svc_json.is_symlink():
+            (stage / "services").mkdir(mode=0o700)
+            shutil.copyfile(svc_json, stage / "services" / "services.json")
+
+        # 5. Optional Tor hidden-service keys (Step 2 forward-compatibility)
+        tor_slugs: list[str] = []
+        if TOR_SERVICES_DIR.is_dir():
+            for sub in sorted(TOR_SERVICES_DIR.iterdir()):
+                if sub.is_symlink() or not sub.is_dir() or not SAFE_SLUG_RE.match(sub.name):
+                    continue
+                found = False
+                for item in sorted(sub.iterdir()):
+                    if item.is_symlink() or not item.is_file() or not SAFE_NAME_RE.match(item.name):
+                        continue
+                    dst = stage / "tor_services" / sub.name / item.name
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(item, dst)
+                    found = True
+                if found:
+                    tor_slugs.append(sub.name)
+
+        # 6. Small Portal UI configs (~/.config/agora)
+        _collect_regular_tree(CONFIG_DIR, stage / "config", max_file_bytes=2 * 1024 * 1024)
+
+        # 7. Optional ~/Agora public share
+        if args.include_public:
+            _collect_regular_tree(PUBLIC_DIR, stage / "public")
+
+        # Build manifest with SHA-256 of every staged file
+        files_meta: dict[str, dict] = {}
+        staged_rels: list[str] = []
+        for p in sorted(stage.rglob("*")):
+            if not p.is_file():
+                continue
+            rel = p.relative_to(stage).as_posix()
+            staged_rels.append(rel)
+            files_meta[rel] = {
+                "size": p.stat().st_size,
+                "sha256": _sha256_file(p),
+            }
+
+        manifest = {
+            "version": 1,
+            "created_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "agora_version": "0.03",
+            "endpoint_id": endpoint_id,
+            "short_id": endpoint_id[:8],
+            "include_public": bool(args.include_public),
+            "site_dbs": site_dbs,
+            "tor_services": tor_slugs,
+            "files": files_meta,
+        }
+        manifest_path = stage / "manifest.json"
+        manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+        # Stream tar.gz -> chunked AES-256-GCM to atomic temp file in destination dir
+        fd, tmp_name = tempfile.mkstemp(prefix=".agora-backup.", suffix=".tmp", dir=str(out_path.parent))
+        tmp_out = Path(tmp_name)
+        os.chmod(tmp_out, 0o600)
+        with os.fdopen(fd, "wb") as raw_out:
+            enc = _EncryptedWriter(raw_out, passphrase)
+            with tarfile.open(fileobj=enc, mode="w|gz") as tf:
+                tf.add(manifest_path, arcname="manifest.json", recursive=False)
+                for rel in staged_rels:
+                    tf.add(stage / rel, arcname=rel, recursive=False)
+            enc.finish()
+            raw_out.flush()
+            os.fsync(raw_out.fileno())
+
+        if out_path.is_symlink():
+            raise BackupError(f"Destination became a symlink: {out_path}")
+        try:
+            a_uid, a_gid = _uid_gid(AGORA_USER, AGORA_GROUP)
+            os.chown(tmp_out, a_uid, a_gid)
+        except KeyError:
+            pass
+        os.replace(tmp_out, out_path)
+        tmp_out = None
+
+        return {
+            "ok": True,
+            "action": "export",
+            "path": str(out_path),
+            "archive_bytes": out_path.stat().st_size,
+            "endpoint_id": endpoint_id,
+            "short_id": endpoint_id[:8],
+            "file_count": len(staged_rels),
+            "include_public": bool(args.include_public),
+            "created_at": manifest["created_at"],
+        }
+    finally:
+        if tmp_out is not None and tmp_out.exists():
+            try:
+                tmp_out.unlink()
+            except OSError:
+                pass
+        shutil.rmtree(stage, ignore_errors=True)
+
+
+def _extract_and_verify(archive_path: Path, passphrase: str, stage: Path, *, allow_public: bool) -> dict:
+    if not archive_path.is_file() or archive_path.is_symlink():
+        raise BackupError(f"Backup archive not found or invalid: {archive_path}")
+
+    extracted: set[str] = set()
+    with archive_path.open("rb") as raw_in:
+        dec = _EncryptedReader(raw_in, passphrase)
+        try:
+            with tarfile.open(fileobj=dec, mode="r|gz") as tf:
+                for member in tf:
+                    rel = member.name.lstrip("./")
+                    if member.isdir():
+                        continue
+                    if not member.isfile():
+                        raise BackupError(f"Disallowed non-regular archive member: {member.name}")
+                    if not _is_allowed_member(rel, allow_public=True):
+                        raise BackupError(f"Disallowed archive path: {member.name}")
+                    if rel in extracted:
+                        raise BackupError(f"Duplicate archive entry: {rel}")
+
+                    src_stream = tf.extractfile(member)
+                    if src_stream is None:
+                        raise BackupError(f"Could not read archive entry: {rel}")
+
+                    if rel.startswith("public/") and not allow_public:
+                        # Still hash/consume stream so manifest verification succeeds
+                        h = hashlib.sha256()
+                        total = 0
+                        while True:
+                            chunk = src_stream.read(65536)
+                            if not chunk:
+                                break
+                            h.update(chunk)
+                            total += len(chunk)
+                        extracted.add(rel)
+                        (stage / ".public_hashes").mkdir(exist_ok=True)
+                        (stage / ".public_hashes" / f"{len(extracted)}.json").write_text(
+                            json.dumps({"rel": rel, "sha256": h.hexdigest(), "size": total}),
+                            encoding="utf-8",
+                        )
+                        continue
+
+                    dst = (stage / rel).resolve()
+                    if not dst.is_relative_to(stage.resolve()):
+                        raise BackupError(f"Path escape detected: {rel}")
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    with dst.open("wb") as out_f:
+                        shutil.copyfileobj(src_stream, out_f, length=65536)
+                    extracted.add(rel)
+        except tarfile.TarError as exc:
+            raise BackupError(f"Corrupted tar archive inside encrypted payload: {exc}") from exc
+        dec.drain_verify_eof()
+
+    manifest_path = stage / "manifest.json"
+    if not manifest_path.is_file():
+        raise BackupError("Archive is missing manifest.json")
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if manifest.get("version") != 1 or not isinstance(manifest.get("files"), dict):
+        raise BackupError("Unsupported or malformed backup manifest")
+
+    # Collect hashed-only public files when allow_public=False
+    skipped_hashes: dict[str, tuple[str, int]] = {}
+    ph_dir = stage / ".public_hashes"
+    if ph_dir.is_dir():
+        for pf in ph_dir.iterdir():
+            rec = json.loads(pf.read_text(encoding="utf-8"))
+            skipped_hashes[rec["rel"]] = (rec["sha256"], int(rec["size"]))
+
+    # Verify every file declared in manifest
+    for rel, meta in manifest["files"].items():
+        expected_hash = str(meta.get("sha256", ""))
+        expected_size = int(meta.get("size", -1))
+        if rel in skipped_hashes:
+            got_hash, got_size = skipped_hashes[rel]
+            if got_hash != expected_hash or got_size != expected_size:
+                raise BackupError(f"Checksum mismatch for {rel}")
+            continue
+        p = stage / rel
+        if not p.is_file():
+            raise BackupError(f"Manifest entry missing from archive: {rel}")
+        if p.stat().st_size != expected_size or _sha256_file(p) != expected_hash:
+            raise BackupError(f"Checksum mismatch for {rel}")
+
+    secret_file = stage / "node" / "secret.key"
+    if not secret_file.is_file():
+        raise BackupError("Archive is missing node/secret.key")
+    derived_id = _endpoint_id_from_key(secret_file.read_bytes())
+    if derived_id != manifest.get("endpoint_id"):
+        raise BackupError("Manifest endpoint_id does not match node/secret.key")
+
+    # Verify SQLite integrity of every staged DB
+    for rel in manifest["files"]:
+        if rel.endswith(".db") and (stage / rel).is_file():
+            _check_sqlite_integrity(stage / rel)
+
+    return manifest
+
+
+def cmd_inspect(args) -> dict:
+    passphrase = _read_passphrase(stdin_mode=args.passphrase_stdin, confirm=False)
+    stage = Path(tempfile.mkdtemp(prefix="agora-backup-inspect-", dir="/dev/shm"))
+    os.chmod(stage, 0o700)
+    try:
+        manifest = _extract_and_verify(Path(args.infile).expanduser(), passphrase, stage, allow_public=False)
+        files = manifest["files"]
+        public_count = sum(1 for k in files if k.startswith("public/"))
+        return {
+            "ok": True,
+            "action": "inspect",
+            "verified": True,
+            "endpoint_id": manifest["endpoint_id"],
+            "short_id": manifest["short_id"],
+            "created_at": manifest.get("created_at"),
+            "agora_version": manifest.get("agora_version"),
+            "include_public": bool(manifest.get("include_public")),
+            "public_file_count": public_count,
+            "site_dbs": manifest.get("site_dbs", []),
+            "tor_services": manifest.get("tor_services", []),
+            "file_count": len(files),
+            "total_uncompressed_bytes": sum(int(v.get("size", 0)) for v in files.values()),
+        }
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
+
+
+def _clear_sqlite_sidecars(db_path: Path) -> None:
+    for suffix in ("-wal", "-shm", "-journal"):
+        sidecar = Path(str(db_path) + suffix)
+        if sidecar.exists() or sidecar.is_symlink():
+            sidecar.unlink()
+
+
+def _install_file(src: Path, dst: Path, uid: int, gid: int, mode: int) -> None:
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dst.parent / f".restore.{dst.name}.{os.getpid()}.tmp"
+    shutil.copyfile(src, tmp)
+    os.chown(tmp, uid, gid)
+    os.chmod(tmp, mode)
+    os.replace(tmp, dst)
+
+
+def _wait_daemon_online(timeout: float = 15.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        res = subprocess.run(
+            ["/opt/agora/daemon/agora_ctl.py", "status"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if res.returncode == 0 and '"ok": true' in res.stdout.lower():
+            return True
+        time.sleep(0.5)
+    return False
+
+
+def cmd_restore(args) -> dict:
+    in_path = Path(args.infile).expanduser()
+    passphrase = _read_passphrase(stdin_mode=args.passphrase_stdin, confirm=False)
+    stage = Path(tempfile.mkdtemp(prefix="agora-backup-restore-", dir="/dev/shm"))
+    rollback = Path(tempfile.mkdtemp(prefix="agora-backup-rollback-", dir="/dev/shm"))
+    os.chmod(stage, 0o700)
+    os.chmod(rollback, 0o700)
+
+    net_uid, ag_gid = _uid_gid(AGORA_NET_USER, AGORA_GROUP)
+    usr_uid, usr_gid = _uid_gid(AGORA_USER, AGORA_GROUP)
+    daemon_stopped = False
+
+    try:
+        manifest = _extract_and_verify(in_path, passphrase, stage, allow_public=bool(args.restore_public))
+
+        if not args.yes:
+            cur_id = "(none)"
+            if (NODE_DIR / "secret.key").is_file():
+                try:
+                    cur_id = _endpoint_id_from_key((NODE_DIR / "secret.key").read_bytes())[:8]
+                except Exception:
+                    cur_id = "(unreadable)"
+            print(
+                f"Restore will REPLACE current node [{cur_id}] with backup node [{manifest['short_id']}] "
+                f"(created {manifest.get('created_at')})."
+            )
+            ans = input("Type 'RESTORE' to continue: ").strip()
+            if ans != "RESTORE":
+                raise BackupError("Restore aborted by user")
+
+        subprocess.run(["systemctl", "stop", "agora-daemon.service"], check=True)
+        daemon_stopped = True
+
+        # Save rollback snapshot in /dev/shm
+        for name, src_dir in (
+            ("node", NODE_DIR),
+            ("mail", MAIL_DIR),
+            ("sites", SITES_DIR),
+            ("services", SERVICES_DIR),
+        ):
+            if src_dir.is_dir():
+                shutil.copytree(src_dir, rollback / name, symlinks=False)
+
+        try:
+            # 1. Node directory
+            NODE_DIR.mkdir(parents=True, exist_ok=True)
+            os.chown(NODE_DIR, net_uid, ag_gid)
+            os.chmod(NODE_DIR, 0o750)
+            _install_file(stage / "node" / "secret.key", NODE_DIR / "secret.key", net_uid, ag_gid, 0o600)
+
+            _clear_sqlite_sidecars(NODE_DIR / "index.db")
+            if (stage / "node" / "index.db").is_file():
+                _install_file(stage / "node" / "index.db", NODE_DIR / "index.db", net_uid, ag_gid, 0o640)
+            elif (NODE_DIR / "index.db").exists():
+                (NODE_DIR / "index.db").unlink()
+
+            # 2. Mail directory
+            MAIL_DIR.mkdir(parents=True, exist_ok=True)
+            os.chown(MAIL_DIR, net_uid, ag_gid)
+            os.chmod(MAIL_DIR, 0o750)
+            _clear_sqlite_sidecars(MAIL_DIR / "mail.db")
+            if (stage / "mail" / "mail.db").is_file():
+                _install_file(stage / "mail" / "mail.db", MAIL_DIR / "mail.db", net_uid, ag_gid, 0o640)
+            elif (MAIL_DIR / "mail.db").exists():
+                (MAIL_DIR / "mail.db").unlink()
+
+            # 3. Site SQLite DBs
+            SITES_DIR.mkdir(parents=True, exist_ok=True)
+            os.chown(SITES_DIR, net_uid, ag_gid)
+            os.chmod(SITES_DIR, 0o750)
+            for existing in SITES_DIR.iterdir():
+                if existing.is_file() or existing.is_symlink():
+                    existing.unlink()
+            if (stage / "sites").is_dir():
+                for db_file in sorted((stage / "sites").iterdir()):
+                    if db_file.is_file() and SAFE_DB_RE.match(db_file.name):
+                        _install_file(db_file, SITES_DIR / db_file.name, net_uid, ag_gid, 0o640)
+
+            # 4. Published services registry
+            SERVICES_DIR.mkdir(parents=True, exist_ok=True)
+            os.chown(SERVICES_DIR, net_uid, ag_gid)
+            os.chmod(SERVICES_DIR, 0o2770)
+            if (stage / "services" / "services.json").is_file():
+                _install_file(
+                    stage / "services" / "services.json",
+                    SERVICES_DIR / "services.json",
+                    net_uid,
+                    ag_gid,
+                    0o660,
+                )
+
+            # 5. Optional Tor hidden-service keys (Step 2 forward-compatibility)
+            if (stage / "tor_services").is_dir():
+                try:
+                    t_uid, t_gid = _uid_gid("debian-tor", "debian-tor")
+                except KeyError:
+                    t_uid, t_gid = 0, 0
+                TOR_SERVICES_DIR.mkdir(parents=True, exist_ok=True)
+                os.chown(TOR_SERVICES_DIR, t_uid, t_gid)
+                os.chmod(TOR_SERVICES_DIR, 0o700)
+                for sub in sorted((stage / "tor_services").iterdir()):
+                    if not sub.is_dir() or not SAFE_SLUG_RE.match(sub.name):
+                        continue
+                    dst_sub = TOR_SERVICES_DIR / sub.name
+                    dst_sub.mkdir(parents=True, exist_ok=True)
+                    os.chown(dst_sub, t_uid, t_gid)
+                    os.chmod(dst_sub, 0o700)
+                    for item in sorted(sub.iterdir()):
+                        if item.is_file() and SAFE_NAME_RE.match(item.name):
+                            _install_file(item, dst_sub / item.name, t_uid, t_gid, 0o600)
+
+            # 6. Portal UI config (~/.config/agora)
+            if (stage / "config").is_dir():
+                CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+                os.chown(CONFIG_DIR, usr_uid, usr_gid)
+                for p in sorted((stage / "config").rglob("*")):
+                    if not p.is_file():
+                        continue
+                    rel = p.relative_to(stage / "config")
+                    dst = CONFIG_DIR / rel
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    os.chown(dst.parent, usr_uid, usr_gid)
+                    _install_file(p, dst, usr_uid, usr_gid, 0o640)
+
+            # 7. Optional ~/Agora public share
+            restored_public = 0
+            if args.restore_public and (stage / "public").is_dir():
+                PUBLIC_DIR.mkdir(parents=True, exist_ok=True)
+                os.chown(PUBLIC_DIR, usr_uid, usr_gid)
+                for p in sorted((stage / "public").rglob("*")):
+                    if not p.is_file():
+                        continue
+                    rel = p.relative_to(stage / "public")
+                    dst = PUBLIC_DIR / rel
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    os.chown(dst.parent, usr_uid, usr_gid)
+                    _install_file(p, dst, usr_uid, usr_gid, 0o644)
+                    restored_public += 1
+
+        except Exception as restore_exc:
+            # Roll back live directories cleanly
+            for name, dst_dir in (
+                ("node", NODE_DIR),
+                ("mail", MAIL_DIR),
+                ("sites", SITES_DIR),
+                ("services", SERVICES_DIR),
+            ):
+                rb = rollback / name
+                if rb.is_dir():
+                    for item in dst_dir.iterdir() if dst_dir.is_dir() else []:
+                        if item.is_file() or item.is_symlink():
+                            item.unlink()
+                    for item in rb.iterdir():
+                        if item.is_file():
+                            mode = 0o600 if item.name == "secret.key" else (0o660 if item.name == "services.json" else 0o640)
+                            _install_file(item, dst_dir / item.name, net_uid, ag_gid, mode)
+            subprocess.run(["systemctl", "start", "agora-daemon.service"], check=False)
+            daemon_stopped = False
+            raise BackupError(f"Restore failed and rolled back cleanly: {restore_exc}") from restore_exc
+
+        subprocess.run(["systemctl", "start", "agora-daemon.service"], check=True)
+        daemon_stopped = False
+        online = _wait_daemon_online(timeout=15.0)
+
+        return {
+            "ok": True,
+            "action": "restore",
+            "endpoint_id": manifest["endpoint_id"],
+            "short_id": manifest["short_id"],
+            "daemon_online": online,
+            "restored_public_files": restored_public,
+        }
+    finally:
+        if daemon_stopped:
+            subprocess.run(["systemctl", "start", "agora-daemon.service"], check=False)
+        shutil.rmtree(stage, ignore_errors=True)
+        shutil.rmtree(rollback, ignore_errors=True)
+
+
+def main() -> int:
+    if os.geteuid() != 0:
+        print("ERROR: agora-backup must be run as root (use: sudo agora-backup ...)", file=sys.stderr)
+        return 1
+
+    parser = argparse.ArgumentParser(
+        prog="agora-backup",
+        description="Encrypted Agora OS identity backup, inspection, and restore.",
+    )
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    p_exp = sub.add_parser("export", help="Create an encrypted identity backup archive (.agorabak)")
+    p_exp.add_argument("-o", "--out", required=True, help="Output .agorabak file path")
+    p_exp.add_argument("--include-public", action="store_true", help="Also include ~/Agora shared files")
+    p_exp.add_argument("--passphrase-stdin", action="store_true", help="Read passphrase from stdin")
+    p_exp.add_argument("--json", action="store_true", help="Output JSON")
+
+    p_ins = sub.add_parser("inspect", help="Decrypt and verify a backup archive without modifying the system")
+    p_ins.add_argument("-i", "--in", dest="infile", required=True, help="Input .agorabak file path")
+    p_ins.add_argument("--passphrase-stdin", action="store_true", help="Read passphrase from stdin")
+    p_ins.add_argument("--json", action="store_true", help="Output JSON")
+
+    p_res = sub.add_parser("restore", help="Verify and restore an identity backup archive")
+    p_res.add_argument("-i", "--in", dest="infile", required=True, help="Input .agorabak file path")
+    p_res.add_argument("--restore-public", action="store_true", help="Also restore ~/Agora files if present")
+    p_res.add_argument("--passphrase-stdin", action="store_true", help="Read passphrase from stdin")
+    p_res.add_argument("--yes", action="store_true", help="Skip interactive confirmation prompt")
+    p_res.add_argument("--json", action="store_true", help="Output JSON")
+
+    args = parser.parse_args()
+    try:
+        if args.cmd == "export":
+            res = cmd_export(args)
+        elif args.cmd == "inspect":
+            res = cmd_inspect(args)
+        elif args.cmd == "restore":
+            res = cmd_restore(args)
+        else:
+            raise BackupError(f"Unknown command: {args.cmd}")
+
+        if args.json:
+            print(json.dumps(res, indent=2))
+        else:
+            if args.cmd == "export":
+                print(f"[+] Encrypted backup created: {res['path']} ({res['archive_bytes']} bytes)")
+                print(f"    Node ID : {res['endpoint_id']} (agora@{res['short_id']})")
+                print(f"    Files   : {res['file_count']} (public share included: {res['include_public']})")
+            elif args.cmd == "inspect":
+                print(f"[+] Archive verified OK (AGORABK1 / Scrypt + AES-256-GCM)")
+                print(f"    Node ID : {res['endpoint_id']} (agora@{res['short_id']})")
+                print(f"    Created : {res['created_at']} (Agora OS {res['agora_version']})")
+                print(f"    Files   : {res['file_count']} ({res['total_uncompressed_bytes']} bytes uncompressed)")
+                print(f"    Sites   : {', '.join(res['site_dbs']) or 'none'}")
+                print(f"    Public  : {res['public_file_count']} file(s)")
+            elif args.cmd == "restore":
+                print(f"[+] Restored node identity: {res['endpoint_id']} (agora@{res['short_id']})")
+                print(f"    Daemon  : {'ONLINE' if res['daemon_online'] else 'STARTING'}")
+        return 0
+    except BackupError as e:
+        if getattr(args, "json", False):
+            print(json.dumps({"ok": False, "error": str(e)}))
+        else:
+            print(f"ERROR: {e}", file=sys.stderr)
+        return 1
+    except Exception as e:
+        if getattr(args, "json", False):
+            print(json.dumps({"ok": False, "error": f"{type(e).__name__}: {e}"}))
+        else:
+            print(f"ERROR: {type(e).__name__}: {e}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
