@@ -36,8 +36,9 @@ if [ ! -d /opt/agora ] || [ ! -d "$AGORA_HOME" ]; then
 fi
 
 if [ "$AUTO_YES" -ne 1 ]; then
-    echo "WARNING: This will PERMANENTLY wipe node keys, WireGuard/Wi-Fi profiles,"
-    echo "published services, SQLite databases, Tor Browser bundle, user caches, logs, swap, and free disk space on this VM."
+    echo "WARNING: This will PERMANENTLY wipe node keys, Tor .onion keys, identity backups,"
+    echo "WireGuard/Wi-Fi profiles, published services, SQLite databases, Tor Browser bundle,"
+    echo "user caches, logs, swap, and free disk space on this VM."
     read -r -p "Type 'WIPE AGORA' to proceed: " confirm
     if [ "$confirm" != "WIPE AGORA" ]; then
         echo "Aborted."
@@ -45,29 +46,34 @@ if [ "$AUTO_YES" -ne 1 ]; then
     fi
 fi
 
-echo "[1/7] Stopping VPN, Portal, Tor Browser, and agora-daemon..."
+echo "[1/7] Stopping VPN, Portal, Tor Browser, agora-onion, and agora-daemon..."
 if [ -x /usr/local/sbin/agora-vpn ]; then
     /usr/local/sbin/agora-vpn disconnect --json >/dev/null 2>&1 || true
 fi
 if [ -x /opt/agora/viewer/agora_portal.py ]; then
     su - "$AGORA_USER" -c '/opt/agora/viewer/agora_portal.py --quit' >/dev/null 2>&1 || true
 fi
-pkill -u "$AGORA_USER" -f 'agora-tor-session|torbrowser/tbb' 2>/dev/null || true
+pkill -u "$AGORA_USER" -f 'agora_portal\.py|agora-tor-session|torbrowser/tbb' 2>/dev/null || true
 sleep 0.5
+systemctl disable --now agora-onion.service 2>/dev/null || true
+systemctl disable --now nginx.service 2>/dev/null || true
+pkill -x tor 2>/dev/null || true
 systemctl stop agora-daemon.service 2>/dev/null || true
 
-echo "[2/7] Scrubbing WireGuard profiles, Wi-Fi credentials, node keys, services, and SQLite DBs..."
+echo "[2/7] Scrubbing WireGuard profiles, Wi-Fi credentials, node/.onion keys, services, and SQLite DBs..."
 rm -rf /var/lib/agora/vpn/profiles/* /var/lib/agora/vpn/state.json
-rm -f /run/agora/vpn-active /run/agora/dhcp-resolv.conf /run/agora/svc-bridge.sock
+rm -f /run/agora/vpn-active /run/agora/dhcp-resolv.conf /run/agora/svc-bridge.sock /run/agora/onions.json
 rm -rf /var/lib/agora/wifi/networks.json /run/agora-wifi/*
 rm -rf /var/lib/agora/node/*
 rm -rf /var/lib/agora/sites/* 2>/dev/null || true
-rm -rf /var/lib/agora/services/* 2>/dev/null || true
+rm -rf /var/lib/agora/services/* /var/lib/agora/services.json /var/lib/agora/onions.json 2>/dev/null || true
+rm -rf /var/lib/agora/onion/* /var/lib/agora-onion/* /run/agora-onion/* 2>/dev/null || true
+rm -rf /var/lib/agora/backups/* 2>/dev/null || true
 rm -f /run/agora-services/*.sock 2>/dev/null || true
 find /var/lib/agora -maxdepth 2 \
     \( -name "*.db" -o -name "*.db-wal" -o -name "*.db-shm" -o -name "*.sqlite*" \) -delete
 
-echo "[3/7] Scrubbing ${AGORA_HOME} user state, browser profiles, Tor bundle, caches, and stray .conf files..."
+echo "[3/7] Scrubbing ${AGORA_HOME} user state, backups, browser profiles, Tor bundle, caches, and stray .conf files..."
 rm -rf \
     "${AGORA_HOME}/.config/agora" \
     "${AGORA_HOME}/.local/share/agora" \
@@ -83,8 +89,11 @@ rm -rf \
     "${AGORA_HOME}/.local/share/recently-used.xbel"* \
     "${AGORA_HOME}/Downloads/"*
 rm -f "${AGORA_HOME}"/*.conf "${AGORA_HOME}/.bash_history" "${AGORA_HOME}/.python_history"
+find "${AGORA_HOME}" -maxdepth 2 -type f \
+    \( -name 'agora-backup-*' -o -name 'agora-identity-*' -o -name '*.agora-backup*' -o -name '*.agbak' \) \
+    -delete 2>/dev/null || true
 
-echo "[4/7] Resetting machine-id, DHCP DUIDs, SSH host keys, apt caches, and logs..."
+echo "[4/7] Resetting machine-id, DHCP DUIDs, SSH host keys, apt caches, temp dirs, and logs..."
 truncate -s 0 /etc/machine-id
 rm -f /var/lib/dbus/machine-id
 ln -sf /etc/machine-id /var/lib/dbus/machine-id
@@ -100,7 +109,7 @@ rm -rf /var/lib/apt/lists/*
 journalctl --rotate >/dev/null 2>&1 || true
 journalctl --vacuum-time=1s >/dev/null 2>&1 || true
 find /var/log -type f -exec truncate -s 0 {} +
-rm -rf /tmp/* /var/tmp/*
+find /tmp /var/tmp -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null || true
 
 echo "[5/7] Zeroing active swap (preserving UUIDs)..."
 for dev in $(awk 'NR>1 {print $1}' /proc/swaps); do
