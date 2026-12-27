@@ -23,6 +23,7 @@ SVC_ALPN = b"agora/svc/1"
 SERVICES_SOCK_DIR = Path("/run/agora-services")
 SERVICES_DB_DIR = Path("/var/lib/agora/services")
 SERVICES_DB_PATH = SERVICES_DB_DIR / "services.json"
+ONIONS_MAP_PATH = SERVICES_DB_DIR / "onions.json"
 SVC_BRIDGE_SOCK = "/run/agora/svc-bridge.sock"
 
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,47}$")
@@ -107,20 +108,55 @@ def save_registry(services: dict[str, dict]) -> None:
         raise
 
 
+def load_onions_map() -> dict[str, str]:
+    try:
+        raw = json.loads(ONIONS_MAP_PATH.read_text(encoding="utf-8"))
+        onions = raw.get("onions") if isinstance(raw, dict) else None
+        if isinstance(onions, dict):
+            out: dict[str, str] = {}
+            for k, v in onions.items():
+                if isinstance(k, str) and SLUG_RE.match(k) and isinstance(v, str) and v.endswith(".onion"):
+                    out[k] = v.strip()
+            return out
+    except FileNotFoundError:
+        return {}
+    except Exception as e:
+        print(f"[agora-services] Failed to read {ONIONS_MAP_PATH}: {e!r}", file=sys.stderr, flush=True)
+    return {}
+
+
+def is_quic_service_allowed(slug: str) -> bool:
+    clean = validate_slug(slug)
+    entry = load_registry().get(clean)
+    if not isinstance(entry, dict):
+        return False
+    if not bool(entry.get("enabled", True)):
+        return False
+    return bool(entry.get("quic_enabled", True))
+
+
 def list_services(*, public_only: bool = False) -> list[dict]:
+    reg = load_registry()
+    onions = load_onions_map()
     items: list[dict] = []
-    for slug, entry in sorted(load_registry().items()):
+    for slug, entry in sorted(reg.items()):
         if not SLUG_RE.match(slug):
             continue
         enabled = bool(entry.get("enabled", True))
-        if public_only and not enabled:
+        quic_enabled = bool(entry.get("quic_enabled", True))
+        onion_enabled = bool(entry.get("onion_enabled", False))
+        if public_only and (not enabled or not quic_enabled):
             continue
         sock_path = expected_socket_path(slug)
+        onion_addr = onions.get(slug, "") if onion_enabled else ""
         item = {
             "slug": slug,
             "title": str(entry.get("title") or slug),
             "description": str(entry.get("description") or ""),
             "enabled": enabled,
+            "quic_enabled": quic_enabled,
+            "onion_enabled": onion_enabled,
+            "onion_address": onion_addr,
             "live": is_socket_live(sock_path),
         }
         if not public_only:
@@ -237,6 +273,7 @@ async def _handle_inbound_service_stream(
     remote_id: str,
     sem: asyncio.Semaphore,
     is_blocked: Callable[[str], bool] | None = None,
+    is_service_allowed: Callable[[str], bool] | None = None,
 ) -> None:
     async with sem:
         recv = stream.recv()
@@ -254,6 +291,11 @@ async def _handle_inbound_service_stream(
             entry = load_registry().get(slug)
             if not entry or not entry.get("enabled", True):
                 await send.write_all(b'{"ok":false,"error":"service_not_found"}\n')
+                await send.finish()
+                return
+            allowed = is_service_allowed(slug) if is_service_allowed else bool(entry.get("quic_enabled", True))
+            if not allowed:
+                await send.write_all(b'{"ok":false,"error":"quic_disabled"}\n')
                 await send.finish()
                 return
 
@@ -288,6 +330,7 @@ async def handle_service_connection(
     conn,
     remote_id: str,
     is_blocked: Callable[[str], bool] | None = None,
+    is_service_allowed: Callable[[str], bool] | None = None,
 ) -> None:
     sem = asyncio.Semaphore(64)
     active_tasks: set[asyncio.Task] = set()
@@ -297,7 +340,7 @@ async def handle_service_connection(
                 stream = await asyncio.wait_for(conn.accept_bi(), timeout=180.0)
             except Exception:
                 break
-            task = asyncio.create_task(_handle_inbound_service_stream(stream, remote_id, sem, is_blocked))
+            task = asyncio.create_task(_handle_inbound_service_stream(stream, remote_id, sem, is_blocked, is_service_allowed))
             active_tasks.add(task)
             task.add_done_callback(active_tasks.discard)
     finally:
@@ -438,6 +481,11 @@ async def handle_bridge_client(
             entry = load_registry().get(slug)
             if not entry or not entry.get("enabled", True):
                 writer.write(b'{"ok":false,"error":"service_not_found"}\n')
+                await writer.drain()
+                writer.close()
+                return
+            if is_self_ticket and not is_quic_service_allowed(slug):
+                writer.write(b'{"ok":false,"error":"quic_disabled"}\n')
                 await writer.drain()
                 writer.close()
                 return

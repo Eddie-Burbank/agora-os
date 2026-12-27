@@ -581,6 +581,7 @@ async def handle_peer_connection(incoming, endpoint_id: str):
             conn,
             remote_id,
             is_blocked=lambda rid: rid in _blocked_comms_ids(),
+            is_service_allowed=agora_services.is_quic_service_allowed,
         )
         return
     sem = asyncio.Semaphore(32)
