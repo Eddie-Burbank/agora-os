@@ -103,12 +103,23 @@ AVATAR_MIME_BY_EXT = {
 
 
 def load_or_create_key() -> iroh.SecretKey:
-    if KEY_PATH.exists():
-        return iroh.SecretKey.from_bytes(KEY_PATH.read_bytes())
     KEY_PATH.parent.mkdir(parents=True, exist_ok=True)
+    if KEY_PATH.exists():
+        raw = KEY_PATH.read_bytes()
+        if len(raw) == 32:
+            try:
+                return iroh.SecretKey.from_bytes(raw)
+            except Exception:
+                pass
+        bad_path = KEY_PATH.with_name(f"secret.key.corrupt.{int(time.time())}")
+        KEY_PATH.replace(bad_path)
+        os.chmod(bad_path, 0o600)
+
     sk = iroh.SecretKey.generate()
-    KEY_PATH.write_bytes(sk.to_bytes())
-    os.chmod(KEY_PATH, 0o600)
+    tmp_path = KEY_PATH.with_name(f".secret.key.tmp.{os.getpid()}")
+    tmp_path.write_bytes(sk.to_bytes())
+    os.chmod(tmp_path, 0o600)
+    os.replace(tmp_path, KEY_PATH)
     return sk
 
 
