@@ -1,0 +1,23 @@
+[Unit]
+Description=Agora OS Published Service — Curated Linkroll & Peer Directory
+After=agora-daemon.service
+
+[Service]
+Type=simple
+User=agora-net
+Group=agora
+UMask=0007
+ExecStart=/usr/bin/python3 /opt/agora/services/agora_bookmarks.py
+Restart=on-failure
+RestartSec=2
+
+# Hardening (zero network, strictly scoped write paths)
+PrivateNetwork=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/run/agora-services /var/lib/agora/bookmarks
+
+[Install]
+WantedBy=multi-user.target

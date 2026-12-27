@@ -1,0 +1,23 @@
+[Unit]
+Description=Agora OS Published Service — Public Node Card & Directory
+After=agora-daemon.service
+
+[Service]
+Type=simple
+User=agora-net
+Group=agora
+UMask=0007
+ExecStart=/usr/bin/python3 /opt/agora/services/agora_card.py
+Restart=on-failure
+RestartSec=2
+
+# Hardening (zero network, read-only except /run/agora-services)
+PrivateNetwork=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/run/agora-services
+
+[Install]
+WantedBy=multi-user.target

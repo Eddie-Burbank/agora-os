@@ -1,0 +1,23 @@
+[Unit]
+Description=Agora OS Published Service — Flat-File Markdown Blog & Atom Feed
+After=agora-daemon.service
+
+[Service]
+Type=simple
+User=agora-net
+Group=agora
+UMask=0007
+ExecStart=/usr/bin/python3 /opt/agora/services/agora_blog.py
+Restart=on-failure
+RestartSec=2
+
+# Hardening (zero network, read-only blog directory)
+PrivateNetwork=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/run/agora-services
+
+[Install]
+WantedBy=multi-user.target
