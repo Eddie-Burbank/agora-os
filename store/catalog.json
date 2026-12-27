@@ -1,0 +1,76 @@
+{
+  "schema_version": 1,
+  "apps": {
+    "keepassxc": {
+      "name": "KeePassXC",
+      "summary": "Offline cross-platform password manager with hardware key and TOTP support.",
+      "category": "Security",
+      "type": "desktop",
+      "apt_packages": ["keepassxc"],
+      "exec": ["/usr/bin/keepassxc"],
+      "desktop_files": ["org.keepassxc.KeePassXC.desktop"],
+      "icon": "keepassxc",
+      "net_mode": "none",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "vlc": {
+      "name": "VLC Media Player",
+      "summary": "Offline audio and video player isolated from host files and networking.",
+      "category": "Media",
+      "type": "desktop",
+      "apt_packages": ["vlc"],
+      "exec": ["/usr/bin/vlc"],
+      "desktop_files": ["vlc.desktop"],
+      "icon": "vlc",
+      "net_mode": "none",
+      "gui": true,
+      "audio": true,
+      "gpu": true
+    },
+    "qbittorrent": {
+      "name": "qBittorrent",
+      "summary": "BitTorrent client sandboxed in bubblewrap and routed strictly through agora-ns.",
+      "category": "Network",
+      "type": "desktop",
+      "apt_packages": ["qbittorrent"],
+      "exec": ["/usr/bin/qbittorrent"],
+      "desktop_files": ["org.qbittorrent.qBittorrent.desktop"],
+      "icon": "qbittorrent",
+      "net_mode": "agora-ns",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "liferea": {
+      "name": "Liferea",
+      "summary": "Lightweight RSS and Atom feed reader routed strictly through agora-ns.",
+      "category": "Network",
+      "type": "desktop",
+      "apt_packages": ["liferea"],
+      "exec": ["/usr/bin/liferea"],
+      "desktop_files": ["net.sourceforge.liferea.desktop"],
+      "icon": "net.sourceforge.liferea",
+      "net_mode": "agora-ns",
+      "gui": true,
+      "audio": false,
+      "gpu": false
+    },
+    "demo-service": {
+      "name": "Agora Demo Service",
+      "summary": "Bundled zero-TCP static Published Service bound to /run/agora-services/demo.sock.",
+      "category": "Services",
+      "type": "published-service",
+      "apt_packages": [],
+      "service_slug": "demo",
+      "socket_path": "/run/agora-services/demo.sock",
+      "systemd_unit": "nginx.service",
+      "icon": "network-server",
+      "net_mode": "published-service",
+      "gui": false,
+      "audio": false,
+      "gpu": false
+    }
+  }
+}
