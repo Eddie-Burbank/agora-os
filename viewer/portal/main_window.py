@@ -38,6 +38,8 @@ from portal.media_bridge import MediaBridge, detect_external_player
 from portal.sites_mod_tab import SitesModTab
 from portal.wifi_dialog import WifiDialog
 from portal.vpn_dialog import VpnDialog, _VpnCmdWorker
+from portal.services_dialog import ServicesDialog
+from portal.backup_dialog import BackupDialog
 from portal.onboarding import (
     AGORA_ROOT,
     NodeTemplateDialog,
@@ -473,6 +475,10 @@ class AgoraPortal(QMainWindow):
         act_wifi.triggered.connect(self.open_wifi_dialog)
         act_vpn = menu.addAction("VPN Tunnel...")
         act_vpn.triggered.connect(self.open_vpn_dialog)
+        act_backup = menu.addAction("Backup & Restore Identity...")
+        act_backup.triggered.connect(self.open_backup_dialog)
+        act_svcs = menu.addAction("Published Services...")
+        act_svcs.triggered.connect(self.open_services_dialog)
         menu.addSeparator()
         act_open_dir = menu.addAction("Open ~/Agora Folder")
         act_open_dir.triggered.connect(self.open_agora_folder)
@@ -831,6 +837,48 @@ class AgoraPortal(QMainWindow):
         dlg.status_changed.connect(self._apply_vpn_status)
         dlg.exec()
         self.refresh_vpn_status()
+
+    def open_backup_dialog(self):
+        short_id = (getattr(self.browser_tab, "my_endpoint_id", "") or "")[:8]
+        dlg = BackupDialog(short_id=short_id, parent=self)
+        dlg.identity_restored.connect(self._on_identity_restored)
+        dlg.exec()
+
+    def _on_identity_restored(self, resp: dict):
+        short_id = str(resp.get("short_id") or "")
+        self.log(f"[BACKUP] Restored node identity agora@{short_id}. Refreshing Portal...")
+        self.refresh_status()
+        self.refresh_local_files()
+        if hasattr(self, "sites_mod_tab") and hasattr(self.sites_mod_tab, "refresh_sites"):
+            self.sites_mod_tab.refresh_sites(silent=True)
+        for tab_name, fn_name in (
+            ("mail_tab", "refresh_mail"),
+            ("contacts_tab", "refresh_all"),
+            ("contacts_tab", "refresh_contacts"),
+        ):
+            tab = getattr(self, tab_name, None)
+            fn = getattr(tab, fn_name, None) if tab is not None else None
+            if callable(fn):
+                try:
+                    fn()
+                except TypeError:
+                    pass
+
+    def open_services_dialog(self):
+        short_id = (getattr(self.browser_tab, "my_endpoint_id", "") or "")[:8]
+        dlg = ServicesDialog(short_id=short_id, parent=self)
+        dlg.log_message.connect(self.log)
+        dlg.open_service_requested.connect(self._open_service_url_in_portal)
+        dlg.exec()
+
+    def _open_service_url_in_portal(self, url: str):
+        self._open_to_tab(self.browser_tab)
+        for attr in ("navigate", "load_url", "open_url"):
+            fn = getattr(self.browser_tab, attr, None)
+            if callable(fn):
+                fn(url)
+                return
+        self.log(f"[SERVICES] Open in browser: {url}")
 
     def refresh_vpn_status(self):
         if self._vpn_poll_busy:
