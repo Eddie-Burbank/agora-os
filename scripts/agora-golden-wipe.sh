@@ -74,6 +74,49 @@ systemctl disable --now \
     agora-git.service \
     agora-bookmarks.service 2>/dev/null || true
 
+# --- Local LLM / Voice Assistant (keep CPU binaries, scripts & tray UI) ---
+echo "[*] Scrubbing local LLM weights, voice models, and build caches..."
+
+pkill -f '^/usr/bin/python3 /opt/agora/assistant/agora_tray\.py' 2>/dev/null || true
+systemctl disable --now agora-llm.service 2>/dev/null || true
+
+# Remove GPU device-group drop-in if tested on the build VM
+if [[ -f /etc/systemd/system/agora-llm.service.d/gpu.conf ]]; then
+  rm -f /etc/systemd/system/agora-llm.service.d/gpu.conf
+  rmdir --ignore-fail-on-non-empty /etc/systemd/system/agora-llm.service.d 2>/dev/null || true
+  systemctl daemon-reload 2>/dev/null || true
+fi
+
+# Scrub downloaded weights/voices/configs (keep 2770 root:agora dirs intact)
+for d in /var/lib/agora/llm/models \
+         /var/lib/agora/llm/whisper \
+         /var/lib/agora/llm/voices \
+         /var/lib/agora/llm/kokoro; do
+  if [[ -d "$d" ]]; then
+    find "$d" -mindepth 1 -delete
+  fi
+done
+rm -f /var/lib/agora/llm/config.json \
+      /var/lib/agora/llm/config.json.tmp \
+      /var/lib/agora/llm/manifest.json \
+      /var/lib/agora/llm/manifest.json.tmp
+rm -rf /run/agora-llm/* /tmp/agora-stt-* /tmp/agora-tts-* /tmp/stt-*.wav
+
+# Scrub per-user RAG DB and llama.cpp / whisper.cpp build trees
+rm -rf /home/*/.cache/agora-assistant \
+       /home/*/.cache/agora-llm-build \
+       /root/.cache/agora-llm-build \
+       /var/cache/agora-llm-build
+
+#Optional: uncomment to strip opt-in Kokoro venv & GPU backends from the lean .ova
+rm -rf /opt/agora/llm/kokoro-venv \
+        /opt/agora/llm/bin/llama-server-vulkan \
+        /opt/agora/llm/bin/llama-server-cuda \
+        /etc/apt/sources.list.d/agora-nonfree.sources
+
+# Optional: clear saved WirePlumber state (e.g. build VM USB mic defaults)
+rm -rf /home/*/.local/state/wireplumber
+
 echo "[2/7] Scrubbing WireGuard profiles, Wi-Fi credentials, node/.onion keys, services, and SQLite DBs..."
 rm -rf /var/lib/agora/vpn/profiles/* /var/lib/agora/vpn/state.json
 rm -f /run/agora/vpn-active /run/agora/dhcp-resolv.conf /run/agora/svc-bridge.sock /run/agora/onions.json
