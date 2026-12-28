@@ -1,0 +1,293 @@
+#!/usr/bin/python3 -I
+"""RAM-aware on-demand model/voice fetcher for Agora OS (runs downloads in agora-ns)."""
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+STATE_DIR = Path("/var/lib/agora/llm")
+MODELS_DIR = STATE_DIR / "models"
+WHISPER_DIR = STATE_DIR / "whisper"
+VOICES_DIR = STATE_DIR / "voices"
+CONFIG_PATH = STATE_DIR / "config.json"
+MANIFEST_PATH = STATE_DIR / "manifest.json"
+PIPER_PY = "/opt/agora/llm/piper-venv/bin/python"
+
+# Populate exact SHA-256 digests after your first verified build VM fetch.
+# Any non-None entry is enforced strictly (fail-closed on mismatch).
+PINNED_SHA256: dict[str, str | None] = {
+    "gemma-4-E2B-it-Q4_K_M.gguf": None,
+    "gemma-4-E4B-it-Q4_K_M.gguf": None,
+    "gemma-4-12B-it-Q4_K_M.gguf": None,
+    "ggml-tiny.en.bin": None,
+    "ggml-base.en.bin": None,
+    "ggml-small.en.bin": None,
+}
+
+LLM_CATALOG = {
+    "e2b": {
+        "file": "gemma-4-E2B-it-Q4_K_M.gguf",
+        "url": "https://huggingface.co/unsloth/gemma-4-E2B-it-GGUF/resolve/main/gemma-4-E2B-it-Q4_K_M.gguf",
+        "approx_disk_gb": 3.43,
+        "label": "Gemma 4 E2B-it (Q4_K_M)",
+    },
+    "e4b": {
+        "file": "gemma-4-E4B-it-Q4_K_M.gguf",
+        "url": "https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF/resolve/main/gemma-4-E4B-it-Q4_K_M.gguf",
+        "approx_disk_gb": 5.34,
+        "label": "Gemma 4 E4B-it (Q4_K_M)",
+    },
+    "12b": {
+        "file": "gemma-4-12B-it-Q4_K_M.gguf",
+        "url": "https://huggingface.co/unsloth/gemma-4-12B-it-GGUF/resolve/main/gemma-4-12B-it-Q4_K_M.gguf",
+        "approx_disk_gb": 7.38,
+        "label": "Gemma 4 12B-it (Q4_K_M, heavy CPU)",
+    },
+}
+
+WHISPER_CATALOG = {
+    "tiny.en": {
+        "file": "ggml-tiny.en.bin",
+        "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en.bin",
+        "approx_mib": 75,
+    },
+    "base.en": {
+        "file": "ggml-base.en.bin",
+        "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin",
+        "approx_mib": 142,
+    },
+    "small.en": {
+        "file": "ggml-small.en.bin",
+        "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.en.bin",
+        "approx_mib": 466,
+    },
+}
+
+VOICE_RE = re.compile(r"^[a-z]{2}_[A-Z]{2}-[a-z0-9_]+-(x_low|low|medium|high)$")
+HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def read_mem_gib() -> tuple[float, float]:
+    total_kb = avail_kb = 0
+    for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
+        if line.startswith("MemTotal:"):
+            total_kb = int(line.split()[1])
+        elif line.startswith("MemAvailable:"):
+            avail_kb = int(line.split()[1])
+    return total_kb / (1024 * 1024), avail_kb / (1024 * 1024)
+
+
+def recommend_profile() -> dict:
+    total_gib, avail_gib = read_mem_gib()
+    cpus = os.cpu_count() or 1
+    if total_gib < 5.6:
+        llm, ctx, stt, note = "e2b", 2048, "tiny.en", "Very tight RAM — expect swap; keep ctx at 2048."
+    elif total_gib < 10.0:
+        llm, ctx, stt, note = "e2b", 4096, "base.en", "Good fit for 6–8 GB systems (keep swap enabled on 6 GB)."
+    elif total_gib < 18.0:
+        llm, ctx, stt, note = "e4b", 8192, "small.en", "Sweet spot for 12–16 GB RAM (best CLI accuracy)."
+    else:
+        llm, ctx, stt, note = "e4b", 8192, "small.en", "E4B gives best CPU speed; 12B available as optional download."
+    threads = max(1, cpus - 1) if cpus >= 4 else cpus
+    return {
+        "ram_total_gib": round(total_gib, 2),
+        "ram_available_gib": round(avail_gib, 2),
+        "cpu_cores": cpus,
+        "recommended_llm": llm,
+        "recommended_ctx": ctx,
+        "recommended_threads": threads,
+        "recommended_whisper": stt,
+        "recommended_voice": "en_US-lessac-medium",
+        "note": note,
+    }
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        while chunk := fh.read(1024 * 1024):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def atomic_json(path: Path, data: dict) -> None:
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    os.chmod(tmp, 0o660)
+    os.replace(tmp, path)
+
+
+def load_manifest() -> dict:
+    if MANIFEST_PATH.is_file():
+        try:
+            return json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+        except Exception:
+            return {}
+    return {}
+
+
+def download_verified(url: str, dest: Path, expected_sha256: str | None) -> str:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_suffix(dest.suffix + ".part")
+    cmd = [
+        "agora-connect",
+        "curl", "-fL", "--proto", "=https", "--tlsv1.2",
+        "--retry", "3", "--continue-at", "-",
+        "-o", str(tmp), url,
+    ]
+    print(f"Downloading via agora-ns: {dest.name}")
+    res = subprocess.run(cmd, shell=False)
+    if res.returncode != 0:
+        raise RuntimeError(f"download failed (exit {res.returncode}) for {url}")
+
+    digest = sha256_file(tmp)
+    if expected_sha256:
+        if digest != expected_sha256.lower():
+            tmp.unlink(missing_ok=True)
+            raise RuntimeError(f"SHA-256 mismatch for {dest.name}: got {digest}, expected {expected_sha256}")
+        print(f"SHA-256 verified: {digest}")
+    else:
+        print(f"WARNING: unpinned digest — pin in PINNED_SHA256 before release: {digest}")
+
+    os.chmod(tmp, 0o660)
+    os.replace(tmp, dest)
+    return digest
+
+
+def cmd_recommend(as_json: bool) -> None:
+    rec = recommend_profile()
+    if as_json:
+        print(json.dumps(rec, indent=2))
+        return
+    print(f"RAM: {rec['ram_total_gib']} GiB total / {rec['ram_available_gib']} GiB avail | CPUs: {rec['cpu_cores']}")
+    print(f"Recommended LLM     : {rec['recommended_llm']} ({LLM_CATALOG[rec['recommended_llm']]['label']})")
+    print(f"Context / Threads   : -c {rec['recommended_ctx']} / -t {rec['recommended_threads']}")
+    print(f"Recommended Whisper : {rec['recommended_whisper']} (~{WHISPER_CATALOG[rec['recommended_whisper']]['approx_mib']} MiB)")
+    print(f"Recommended Voice   : {rec['recommended_voice']} (Piper)")
+    print(f"Note                : {rec['note']}")
+
+
+def cmd_status(as_json: bool) -> None:
+    sock = Path("/run/agora-llm/llm.sock")
+    cfg = json.loads(CONFIG_PATH.read_text(encoding="utf-8")) if CONFIG_PATH.is_file() else None
+    models = sorted(p.name for p in MODELS_DIR.glob("*.gguf")) if MODELS_DIR.is_dir() else []
+    whisper = sorted(p.name for p in WHISPER_DIR.glob("*.bin")) if WHISPER_DIR.is_dir() else []
+    voices = sorted(p.name for p in VOICES_DIR.glob("*.onnx")) if VOICES_DIR.is_dir() else []
+    status = {
+        "socket_present": sock.exists(),
+        "config": cfg,
+        "installed_models": models,
+        "installed_whisper": whisper,
+        "installed_voices": voices,
+    }
+    if as_json:
+        print(json.dumps(status, indent=2))
+        return
+    print(f"Socket live : {status['socket_present']} ({sock})")
+    print(f"Active cfg  : {cfg or 'none (run agora-llm-fetch fetch)'}")
+    print(f"LLM files   : {', '.join(models) or 'none'}")
+    print(f"Whisper     : {', '.join(whisper) or 'none'}")
+    print(f"Piper voices: {', '.join(voices) or 'none'}")
+
+
+def cmd_fetch(args: argparse.Namespace) -> None:
+    rec = recommend_profile()
+    llm_key = rec["recommended_llm"] if args.llm == "auto" else args.llm
+    whisper_key = rec["recommended_whisper"] if args.whisper == "auto" else args.whisper
+    voice = args.voice
+
+    if args.sha256 and not HEX64_RE.fullmatch(args.sha256.lower()):
+        raise RuntimeError("--sha256 must be 64 lowercase hex characters")
+
+    manifest = load_manifest()
+    llm_meta = LLM_CATALOG[llm_key]
+    llm_dest = MODELS_DIR / llm_meta["file"]
+    expected = args.sha256 or PINNED_SHA256.get(llm_meta["file"])
+    if not llm_dest.is_file() or args.force:
+        manifest[llm_meta["file"]] = download_verified(llm_meta["url"], llm_dest, expected)
+    else:
+        print(f"Already present: {llm_dest}")
+
+    whisper_file = None
+    if whisper_key != "none":
+        w_meta = WHISPER_CATALOG[whisper_key]
+        w_dest = WHISPER_DIR / w_meta["file"]
+        whisper_file = w_meta["file"]
+        if not w_dest.is_file() or args.force:
+            manifest[w_meta["file"]] = download_verified(w_meta["url"], w_dest, PINNED_SHA256.get(w_meta["file"]))
+        else:
+            print(f"Already present: {w_dest}")
+
+    voice_file = None
+    if voice != "none":
+        if not VOICE_RE.fullmatch(voice):
+            raise RuntimeError(f"invalid Piper voice name: {voice!r}")
+        VOICES_DIR.mkdir(parents=True, exist_ok=True)
+        voice_path = VOICES_DIR / f"{voice}.onnx"
+        voice_file = f"{voice}.onnx"
+        if not voice_path.is_file() or args.force:
+            print(f"Downloading Piper voice via agora-ns: {voice}")
+            res = subprocess.run(
+                ["agora-connect", PIPER_PY, "-m", "piper_tts.download_voices", voice],
+                cwd=str(VOICES_DIR),
+                shell=False,
+            )
+            if res.returncode != 0:
+                raise RuntimeError(f"Piper voice download failed (exit {res.returncode})")
+        else:
+            print(f"Already present: {voice_path}")
+
+    atomic_json(MANIFEST_PATH, manifest)
+    cfg = {
+        "llm_tier": llm_key,
+        "llm_file": llm_meta["file"],
+        "ctx_size": args.ctx or rec["recommended_ctx"],
+        "threads": args.threads or rec["recommended_threads"],
+        "thinking": bool(args.thinking),
+        "whisper_file": whisper_file,
+        "piper_voice": voice_file,
+    }
+    atomic_json(CONFIG_PATH, cfg)
+    print(f"Wrote {CONFIG_PATH}. Start service with: sudo systemctl enable --now agora-llm.service")
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(description="Agora OS RAM-aware local LLM/voice fetcher")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    p_rec = sub.add_parser("recommend", help="Show RAM-based recommendation")
+    p_rec.add_argument("--json", action="store_true")
+
+    p_st = sub.add_parser("status", help="Show installed weights and socket status")
+    p_st.add_argument("--json", action="store_true")
+
+    p_f = sub.add_parser("fetch", help="Download models/voices via agora-connect")
+    p_f.add_argument("--llm", choices=["auto", "e2b", "e4b", "12b"], default="auto")
+    p_f.add_argument("--whisper", choices=["auto", "tiny.en", "base.en", "small.en", "none"], default="auto")
+    p_f.add_argument("--voice", default="en_US-lessac-medium", help="Piper voice ID or 'none'")
+    p_f.add_argument("--ctx", type=int, default=None)
+    p_f.add_argument("--threads", type=int, default=None)
+    p_f.add_argument("--thinking", action="store_true", help="Enable slow CPU reasoning mode")
+    p_f.add_argument("--sha256", default=None, help="Explicit SHA-256 to verify the LLM GGUF")
+    p_f.add_argument("--force", action="store_true")
+
+    args = p.parse_args()
+    try:
+        if args.cmd == "recommend":
+            cmd_recommend(args.json)
+        elif args.cmd == "status":
+            cmd_status(args.json)
+        elif args.cmd == "fetch":
+            cmd_fetch(args)
+    except Exception as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

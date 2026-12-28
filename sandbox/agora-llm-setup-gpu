@@ -1,0 +1,174 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+BACKEND="${1:-}"
+ALLOW_NO_GPU="${2:-}"
+PREFIX="/opt/agora/llm"
+BUILD_ROOT="/var/cache/agora-llm-build"
+SRC_DIR="${BUILD_ROOT}/llama.cpp"
+CONFIG_PATH="/var/lib/agora/llm/config.json"
+DROPIN_DIR="/etc/systemd/system/agora-llm.service.d"
+JOBS="$(nproc)"
+
+if [[ "${EUID}" -ne 0 ]]; then
+  echo "error: must run as root (use pkexec agora-llm-ctl setup-gpu)" >&2
+  exit 1
+fi
+
+if [[ "${BACKEND}" != "vulkan" && "${BACKEND}" != "cuda" ]]; then
+  echo "usage: $0 <vulkan|cuda> [--allow-no-gpu]" >&2
+  exit 1
+fi
+
+ensure_source() {
+  mkdir -p "${BUILD_ROOT}"
+  if [[ -d "/home/agora/.cache/agora-llm-build/llama.cpp/.git" && ! -d "${SRC_DIR}/.git" ]]; then
+    echo "[info] Reusing existing llama.cpp checkout from /home/agora/.cache/agora-llm-build/"
+    cp -a /home/agora/.cache/agora-llm-build/llama.cpp "${SRC_DIR}"
+  elif [[ ! -d "${SRC_DIR}/.git" ]]; then
+    echo "[info] Cloning llama.cpp via agora-ns..."
+    agora-connect git clone --depth 1 https://github.com/ggml-org/llama.cpp.git "${SRC_DIR}"
+  fi
+}
+
+write_gpu_dropin() {
+  mkdir -p "${DROPIN_DIR}"
+  cat > "${DROPIN_DIR}/gpu.conf" <<'EOF'
+[Service]
+SupplementaryGroups=render video
+EOF
+  systemctl daemon-reload
+}
+
+update_config_backend() {
+  /usr/bin/python3 -I - "$CONFIG_PATH" "$BACKEND" <<'PYEOF'
+import json, os, sys
+from pathlib import Path
+cfg_path = Path(sys.argv[1])
+backend = sys.argv[2]
+if cfg_path.is_file():
+    cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+else:
+    cfg = {}
+cfg["backend"] = backend
+cfg.setdefault("gpu_layers", "auto")
+tmp = cfg_path.with_suffix(".json.tmp")
+tmp.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+os.chmod(tmp, 0o660)
+os.replace(tmp, cfg_path)
+PYEOF
+  chown root:agora "${CONFIG_PATH}"
+}
+
+REBOOT_NEEDED=0
+
+if [[ "${BACKEND}" == "vulkan" ]]; then
+  echo "[1/4] Installing Vulkan libraries & shader compiler via agora-ns..."
+  agora-connect apt-get update
+  agora-connect apt-get install -y --no-install-recommends \
+    build-essential cmake git pkg-config libvulkan-dev glslc mesa-vulkan-drivers vulkan-tools
+
+  GLSLC_BIN="$(command -v glslc || true)"
+  if [[ -z "${GLSLC_BIN}" ]]; then
+    echo "error: glslc not found after installing glslc package" >&2
+    exit 1
+  fi
+
+  echo "[2/4] Preparing llama.cpp source..."
+  ensure_source
+
+  echo "[3/4] Building llama-server-vulkan (-DGGML_VULKAN=ON)..."
+  cmake -S "${SRC_DIR}" -B "${SRC_DIR}/build-vulkan" \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DGGML_VULKAN=ON \
+    -DGGML_CUDA=OFF \
+    -DGGML_NATIVE=OFF \
+    -DVulkan_GLSLC_EXECUTABLE="${GLSLC_BIN}" \
+    -DBUILD_SHARED_LIBS=OFF \
+    -DLLAMA_BUILD_TESTS=OFF \
+    -DLLAMA_BUILD_EXAMPLES=OFF \
+    -DLLAMA_BUILD_SERVER=ON
+  cmake --build "${SRC_DIR}/build-vulkan" --target llama-server -j "${JOBS}"
+  install -o root -g root -m 0755 \
+    "${SRC_DIR}/build-vulkan/bin/llama-server" "${PREFIX}/bin/llama-server-vulkan"
+
+  echo "[4/4] Enabling GPU device group drop-in & restarting agora-llm.service..."
+  write_gpu_dropin
+  update_config_backend
+  systemctl restart agora-llm.service || true
+  echo "[done] Vulkan backend installed. Devices detected:"
+  vulkaninfo --summary 2>/dev/null | head -n 30 || echo "(vulkaninfo reported no active GPU in this VM/environment)"
+fi
+
+if [[ "${BACKEND}" == "cuda" ]]; then
+  if [[ "${ALLOW_NO_GPU}" != "--allow-no-gpu" ]]; then
+    if ! lspci 2>/dev/null | grep -iq 'nvidia'; then
+      echo "error: No NVIDIA GPU detected via lspci. Use Vulkan or run on bare metal with an NVIDIA card." >&2
+      echo "       (Pass --allow-no-gpu only if pre-compiling for a bare-metal target.)" >&2
+      exit 2
+    fi
+  fi
+
+  echo "[1/4] Ensuring Debian Trixie contrib/non-free repos & installing CUDA toolkit via agora-ns..."
+  if ! apt-cache policy nvidia-cuda-toolkit 2>/dev/null | grep -q 'Candidate: [0-9]'; then
+    cat > /etc/apt/sources.list.d/agora-nonfree.sources <<'EOF'
+Types: deb
+URIs: http://deb.debian.org/debian/
+Suites: trixie trixie-updates
+Components: contrib non-free non-free-firmware
+Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
+
+Types: deb
+URIs: http://security.debian.org/debian-security/
+Suites: trixie-security
+Components: contrib non-free non-free-firmware
+Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
+EOF
+  fi
+
+  agora-connect apt-get update
+  agora-connect apt-get install -y --no-install-recommends \
+    build-essential cmake git pkg-config \
+    nvidia-cuda-toolkit nvidia-cuda-toolkit-gcc
+
+  if lspci 2>/dev/null | grep -iq 'nvidia' && ! command -v nvidia-smi >/dev/null 2>&1; then
+    echo "[info] Installing NVIDIA kernel driver & headers..."
+    agora-connect apt-get install -y --no-install-recommends \
+      "linux-headers-$(uname -r)" nvidia-driver nvidia-kernel-dkms
+    REBOOT_NEEDED=1
+  fi
+
+  echo "[2/4] Preparing llama.cpp source..."
+  ensure_source
+
+  HOST_CXX_ARGS=()
+  if [[ -x /usr/bin/g++-13 ]]; then
+    HOST_CXX_ARGS+=("-DCMAKE_CUDA_HOST_COMPILER=/usr/bin/g++-13")
+  fi
+
+  echo "[3/4] Building llama-server-cuda (-DGGML_CUDA=ON)..."
+  cmake -S "${SRC_DIR}" -B "${SRC_DIR}/build-cuda" \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DGGML_CUDA=ON \
+    -DGGML_VULKAN=OFF \
+    -DGGML_NATIVE=OFF \
+    "${HOST_CXX_ARGS[@]}" \
+    -DBUILD_SHARED_LIBS=OFF \
+    -DLLAMA_BUILD_TESTS=OFF \
+    -DLLAMA_BUILD_EXAMPLES=OFF \
+    -DLLAMA_BUILD_SERVER=ON
+  cmake --build "${SRC_DIR}/build-cuda" --target llama-server -j "${JOBS}"
+  install -o root -g root -m 0755 \
+    "${SRC_DIR}/build-cuda/bin/llama-server" "${PREFIX}/bin/llama-server-cuda"
+
+  echo "[4/4] Enabling GPU device group drop-in & updating config..."
+  write_gpu_dropin
+  update_config_backend
+  if [[ "${REBOOT_NEEDED}" -eq 1 ]]; then
+    echo "[done] CUDA backend built and driver installed. REBOOT REQUIRED before NVIDIA GPU offload activates."
+  else
+    systemctl restart agora-llm.service || true
+    echo "[done] CUDA backend installed and agora-llm.service restarted."
+  fi
+fi

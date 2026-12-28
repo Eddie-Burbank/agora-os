@@ -1,0 +1,94 @@
+#!/usr/bin/python3 -I
+"""Hardened launcher for agora-llm.service (zero shell, Unix socket only)."""
+
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+MODELS_DIR = Path("/var/lib/agora/llm/models").resolve()
+CONFIG_PATH = Path("/var/lib/agora/llm/config.json")
+BIN_DIR = Path("/opt/agora/llm/bin")
+SOCK_PATH = "/run/agora-llm/llm.sock"
+
+MODEL_FILE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.gguf$")
+
+
+def fail(msg: str) -> None:
+    print(f"agora-llm-run: {msg}", file=sys.stderr)
+    sys.exit(1)
+
+
+def pick_binary(backend: str) -> Path:
+    candidates = {
+        "cuda": [BIN_DIR / "llama-server-cuda", BIN_DIR / "llama-server"],
+        "vulkan": [BIN_DIR / "llama-server-vulkan", BIN_DIR / "llama-server"],
+        "cpu": [BIN_DIR / "llama-server-cpu", BIN_DIR / "llama-server"],
+    }.get(backend, [BIN_DIR / "llama-server"])
+    for cand in candidates:
+        if cand.is_file() and os.access(cand, os.X_OK):
+            return cand
+    fail(f"no executable llama-server found in {BIN_DIR} for backend={backend!r}")
+    raise AssertionError
+
+
+def main() -> None:
+    if not CONFIG_PATH.is_file() or CONFIG_PATH.is_symlink():
+        fail(f"missing or invalid config: {CONFIG_PATH}")
+
+    try:
+        cfg = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+    except Exception as exc:
+        fail(f"failed to parse config.json: {exc}")
+
+    model_file = cfg.get("llm_file", "")
+    if not isinstance(model_file, str) or not MODEL_FILE_RE.fullmatch(model_file):
+        fail(f"invalid llm_file name: {model_file!r}")
+
+    candidate = MODELS_DIR / model_file
+    if candidate.is_symlink():
+        fail(f"refusing symlink model path: {candidate}")
+    resolved = candidate.resolve()
+    if not resolved.is_relative_to(MODELS_DIR) or not resolved.is_file():
+        fail(f"model not found inside {MODELS_DIR}: {model_file}")
+
+    ctx_size = cfg.get("ctx_size", 4096)
+    if not isinstance(ctx_size, int) or not (512 <= ctx_size <= 32768):
+        ctx_size = 4096
+
+    cpus = os.cpu_count() or 1
+    default_threads = max(1, cpus - 1) if cpus >= 4 else cpus
+    threads = cfg.get("threads", default_threads)
+    if not isinstance(threads, int) or not (1 <= threads <= 64):
+        threads = default_threads
+
+    backend = str(cfg.get("backend", "cpu")).lower()
+    if backend not in {"cpu", "vulkan", "cuda"}:
+        backend = "cpu"
+    binary = pick_binary(backend)
+
+    reasoning_mode = "on" if bool(cfg.get("thinking", False)) else "off"
+
+    argv = [
+        str(binary),
+        "--model", str(resolved),
+        "--host", SOCK_PATH,
+        "--no-ui",
+        "--ctx-size", str(ctx_size),
+        "--threads", str(threads),
+        "--parallel", "1",
+        "--reasoning", reasoning_mode,
+    ]
+
+    if backend in {"vulkan", "cuda"} and binary.name == f"llama-server-{backend}":
+        gpu_layers = str(cfg.get("gpu_layers", "auto"))
+        if gpu_layers != "auto" and not (gpu_layers.isdigit() and int(gpu_layers) <= 999):
+            gpu_layers = "auto"
+        argv.extend(["--n-gpu-layers", gpu_layers])
+
+    os.execv(str(binary), argv)
+
+
+if __name__ == "__main__":
+    main()

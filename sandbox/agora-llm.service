@@ -1,0 +1,43 @@
+[Unit]
+Description=Agora OS Local CPU LLM Server (Unix socket, zero TCP)
+After=local-fs.target
+ConditionPathExists=/var/lib/agora/llm/config.json
+
+[Service]
+Type=simple
+User=agora-llm
+Group=agora
+UMask=0007
+RuntimeDirectory=agora-llm
+RuntimeDirectoryMode=0750
+ExecStart=/usr/local/libexec/agora-llm-run
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=15
+
+# Strict network & privilege isolation
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+
+# Filesystem sandboxing (weights read-only; no access to node identity/data)
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ReadOnlyPaths=/var/lib/agora/llm /opt/agora/llm
+InaccessiblePaths=-/var/lib/agora/node -/var/lib/agora/mail -/var/lib/agora/sites -/var/lib/agora/services -/var/lib/agora/vpn -/var/lib/agora/wifi -/var/lib/agora/onion -/run/agora -/run/agora-services
+
+[Install]
+WantedBy=multi-user.target

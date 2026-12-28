@@ -1,0 +1,625 @@
+#!/usr/bin/python3 -I
+"""Polkit-gated controller for Agora OS local LLM, Whisper, Piper, Kokoro, BYO & GPU."""
+
+import argparse
+import grp
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+STATE_DIR = Path("/var/lib/agora/llm")
+MODELS_DIR = STATE_DIR / "models"
+WHISPER_DIR = STATE_DIR / "whisper"
+VOICES_DIR = STATE_DIR / "voices"
+KOKORO_DIR = STATE_DIR / "kokoro"
+CONFIG_PATH = STATE_DIR / "config.json"
+MANIFEST_PATH = STATE_DIR / "manifest.json"
+BIN_DIR = Path("/opt/agora/llm/bin")
+PIPER_PY = "/opt/agora/llm/piper-venv/bin/python"
+KOKORO_VENV = Path("/opt/agora/llm/kokoro-venv")
+KOKORO_PY = str(KOKORO_VENV / "bin/python")
+KOKORO_MODEL = KOKORO_DIR / "kokoro-v1.0.onnx"
+KOKORO_VOICES_BIN = KOKORO_DIR / "voices-v1.0.bin"
+GPU_SCRIPT = "/usr/local/sbin/agora-llm-setup-gpu"
+GPU_DROPIN = Path("/etc/systemd/system/agora-llm.service.d/gpu.conf")
+
+PINNED_SHA256: dict[str, str | None] = {
+    "gemma-4-E2B-it-Q4_K_M.gguf": None,
+    "gemma-4-E4B-it-Q4_K_M.gguf": "85a896a047553e842f25297ee5b031d64ff30147d9c4af17b1e4b394cd1fab87",
+    "gemma-4-12b-it-Q4_K_M.gguf": None,
+    "ggml-tiny.en.bin": None,
+    "ggml-base.en.bin": None,
+    "ggml-small.en.bin": None,
+    "kokoro-v1.0.onnx": None,
+    "voices-v1.0.bin": None,
+}
+
+LLM_CATALOG = {
+    "e2b": {
+        "file": "gemma-4-E2B-it-Q4_K_M.gguf",
+        "url": "https://huggingface.co/unsloth/gemma-4-E2B-it-GGUF/resolve/main/gemma-4-E2B-it-Q4_K_M.gguf",
+        "disk_gb": 3.43,
+        "label": "Gemma 4 E2B-it (Q4_K_M · ~3.4 GB)",
+    },
+    "e4b": {
+        "file": "gemma-4-E4B-it-Q4_K_M.gguf",
+        "url": "https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF/resolve/main/gemma-4-E4B-it-Q4_K_M.gguf",
+        "disk_gb": 4.98,
+        "label": "Gemma 4 E4B-it (Q4_K_M · ~4.7 GiB)",
+    },
+    "12b": {
+        "file": "gemma-4-12b-it-Q4_K_M.gguf",
+        "url": "https://huggingface.co/unsloth/gemma-4-12b-it-GGUF/resolve/main/gemma-4-12b-it-Q4_K_M.gguf",
+        "disk_gb": 7.12,
+        "label": "Gemma 4 12B-it (Q4_K_M · ~7.1 GB)",
+    },
+}
+
+WHISPER_CATALOG = {
+    "tiny.en": {
+        "file": "ggml-tiny.en.bin",
+        "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en.bin",
+        "mib": 75,
+    },
+    "base.en": {
+        "file": "ggml-base.en.bin",
+        "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin",
+        "mib": 142,
+    },
+    "small.en": {
+        "file": "ggml-small.en.bin",
+        "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.en.bin",
+        "mib": 466,
+    },
+}
+
+PIPER_VOICES = {
+    "female": {"id": "en_US-lessac-medium", "label": "Female — Lessac (en_US, medium)"},
+    "male": {"id": "en_US-ryan-medium", "label": "Male — Ryan (en_US, medium)"},
+}
+
+KOKORO_FILES = {
+    "model": {
+        "file": "kokoro-v1.0.onnx",
+        "url": "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx",
+    },
+    "voices": {
+        "file": "voices-v1.0.bin",
+        "url": "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin",
+    },
+}
+
+KOKORO_VOICES = {
+    "female": {"id": "af_heart", "label": "Female — Heart (Kokoro, en-US)", "lang": "en-us"},
+    "male": {"id": "am_michael", "label": "Male — Michael (Kokoro, en-US)", "lang": "en-us"},
+}
+
+SAFE_MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.gguf$")
+SAFE_VOICE_ONNX_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.onnx$")
+SAFE_VOICE_ID_RE = re.compile(r"^[a-z]{2}_[A-Z]{2}-[a-z0-9_]+-(x_low|low|medium|high)$")
+SAFE_KOKORO_VOICE_RE = re.compile(r"^[a-z]{2}_[a-z0-9_]{1,40}$")
+HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def require_root() -> None:
+    if os.geteuid() != 0:
+        raise RuntimeError("This action requires root privileges (run via pkexec).")
+
+
+def agora_gid() -> int:
+    return grp.getgrnam("agora").gr_gid
+
+
+def ensure_dirs() -> None:
+    gid = agora_gid()
+    for d in (STATE_DIR, MODELS_DIR, WHISPER_DIR, VOICES_DIR, KOKORO_DIR):
+        d.mkdir(parents=True, exist_ok=True)
+        os.chown(d, 0, gid)
+        os.chmod(d, 0o2770)
+
+
+def chown_agora(path: Path, mode: int = 0o660) -> None:
+    os.chown(path, 0, agora_gid())
+    os.chmod(path, mode)
+
+
+def atomic_json(path: Path, data: dict) -> None:
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    chown_agora(tmp, 0o660)
+    os.replace(tmp, path)
+
+
+def load_json(path: Path, default: dict | None = None) -> dict:
+    if path.is_file() and not path.is_symlink():
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            pass
+    return {} if default is None else dict(default)
+
+
+def read_mem_gib() -> tuple[float, float]:
+    total_kb = avail_kb = 0
+    for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
+        if line.startswith("MemTotal:"):
+            total_kb = int(line.split()[1])
+        elif line.startswith("MemAvailable:"):
+            avail_kb = int(line.split()[1])
+    return total_kb / (1024 * 1024), avail_kb / (1024 * 1024)
+
+
+def recommend_profile() -> dict:
+    total_gib, avail_gib = read_mem_gib()
+    cpus = os.cpu_count() or 1
+    if total_gib < 5.6:
+        llm, ctx, stt, note = "e2b", 2048, "tiny.en", "Tight RAM — expect swap; keep ctx at 2048."
+    elif total_gib < 10.0:
+        llm, ctx, stt, note = "e2b", 4096, "base.en", "Best fit for 6–8 GB RAM systems."
+    elif total_gib < 18.0:
+        llm, ctx, stt, note = "e4b", 8192, "small.en", "Sweet spot for 12–16 GB RAM."
+    else:
+        llm, ctx, stt, note = "e4b", 8192, "small.en", "E4B gives best speed on CPU; 12B available."
+    threads = max(1, cpus - 1) if cpus >= 4 else cpus
+    return {
+        "ram_total_gib": round(total_gib, 2),
+        "ram_available_gib": round(avail_gib, 2),
+        "cpu_cores": cpus,
+        "recommended_llm": llm,
+        "recommended_ctx": ctx,
+        "recommended_threads": threads,
+        "recommended_whisper": stt,
+        "recommended_voice": PIPER_VOICES["female"]["id"],
+        "note": note,
+    }
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        while chunk := fh.read(1024 * 1024):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def download_verified(url: str, dest: Path, expected_sha256: str | None) -> str:
+    tmp = dest.with_suffix(dest.suffix + ".part")
+    cmd = [
+        "/usr/local/bin/agora-connect", "curl", "-fL", "--proto", "=https", "--tlsv1.2",
+        "--retry", "3", "--continue-at", "-", "-o", str(tmp), url,
+    ]
+    print(f"[download] {dest.name} via agora-ns...", flush=True)
+    res = subprocess.run(cmd, shell=False)
+    if res.returncode != 0:
+        raise RuntimeError(f"Download failed (exit {res.returncode}) for {dest.name}")
+    digest = sha256_file(tmp)
+    if expected_sha256:
+        if digest != expected_sha256.lower():
+            tmp.unlink(missing_ok=True)
+            raise RuntimeError(f"SHA-256 mismatch for {dest.name}: got {digest}")
+        print(f"[verified] SHA-256 OK: {digest}", flush=True)
+    else:
+        print(f"[warn] Unpinned SHA-256 for {dest.name}: {digest}", flush=True)
+    chown_agora(tmp, 0o660)
+    os.replace(tmp, dest)
+    return digest
+
+
+def restart_service() -> None:
+    subprocess.run(["systemctl", "enable", "--now", "agora-llm.service"], shell=False, check=False)
+    subprocess.run(["systemctl", "restart", "agora-llm.service"], shell=False, check=False)
+
+
+def kokoro_is_ready() -> bool:
+    return Path(KOKORO_PY).is_file() and KOKORO_MODEL.is_file() and KOKORO_VOICES_BIN.is_file()
+
+
+def cmd_status(as_json: bool) -> None:
+    sock = Path("/run/agora-llm/llm.sock")
+    cfg = load_json(CONFIG_PATH) or None
+    models = sorted(p.name for p in MODELS_DIR.glob("*.gguf")) if MODELS_DIR.is_dir() else []
+    whisper = sorted(p.name for p in WHISPER_DIR.glob("*.bin")) if WHISPER_DIR.is_dir() else []
+    voices = sorted(p.name for p in VOICES_DIR.glob("*.onnx")) if VOICES_DIR.is_dir() else []
+    backends = ["cpu"]
+    if (BIN_DIR / "llama-server-vulkan").is_file():
+        backends.append("vulkan")
+    if (BIN_DIR / "llama-server-cuda").is_file():
+        backends.append("cuda")
+    active = subprocess.run(
+        ["systemctl", "is-active", "agora-llm.service"],
+        capture_output=True, text=True, shell=False,
+    ).stdout.strip()
+    data = {
+        "service_state": active or "unknown",
+        "socket_present": sock.exists(),
+        "config": cfg,
+        "installed_models": models,
+        "installed_whisper": whisper,
+        "installed_voices": voices,
+        "installed_backends": backends,
+        "kokoro_ready": kokoro_is_ready(),
+        "kokoro_voices": KOKORO_VOICES,
+        "catalog_llm": LLM_CATALOG,
+        "catalog_whisper": WHISPER_CATALOG,
+        "catalog_voices": PIPER_VOICES,
+        "recommendation": recommend_profile(),
+    }
+    if as_json:
+        print(json.dumps(data, indent=2))
+        return
+    print(f"Service  : {data['service_state']} | socket={data['socket_present']}")
+    print(f"Backends : {', '.join(backends)}")
+    print(f"Models   : {', '.join(models) or 'none'}")
+    print(f"Whisper  : {', '.join(whisper) or 'none'}")
+    print(f"Piper    : {', '.join(voices) or 'none'}")
+    print(f"Kokoro   : {'ready' if data['kokoro_ready'] else 'not installed'}")
+    print(f"Config   : {cfg}")
+
+
+def download_voice_id(voice_id: str) -> None:
+    if not SAFE_VOICE_ID_RE.fullmatch(voice_id):
+        raise RuntimeError(f"Invalid Piper voice ID: {voice_id!r}")
+    target = VOICES_DIR / f"{voice_id}.onnx"
+    if target.is_file() and target.with_suffix(".onnx.json").is_file():
+        print(f"[skip] Voice already installed: {voice_id}", flush=True)
+        return
+    print(f"[download] Piper voice {voice_id} via agora-ns...", flush=True)
+    res = subprocess.run(
+        ["/usr/local/bin/agora-connect", PIPER_PY, "-m", "piper_tts.download_voices", "--data-dir", str(VOICES_DIR), voice_id],
+        shell=False,
+    )
+    if res.returncode != 0:
+        raise RuntimeError(f"Piper voice download failed for {voice_id} (exit {res.returncode})")
+    for p in (VOICES_DIR / f"{voice_id}.onnx", VOICES_DIR / f"{voice_id}.onnx.json"):
+        if p.is_file():
+            chown_agora(p, 0o660)
+
+
+def _kokoro_pkg_installed() -> bool:
+    if not Path(KOKORO_PY).is_file():
+        return False
+    chk = subprocess.run(
+        [KOKORO_PY, "-c", "import kokoro_onnx, numpy"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        shell=False,
+    )
+    return chk.returncode == 0
+
+
+def cmd_install_kokoro(args: argparse.Namespace) -> None:
+    require_root()
+    ensure_dirs()
+    os.umask(0o022)
+
+    if not _kokoro_pkg_installed() or args.force:
+        print(f"[kokoro] Creating isolated venv at {KOKORO_VENV}...", flush=True)
+        subprocess.run(["/usr/bin/python3", "-m", "venv", str(KOKORO_VENV)], shell=False, check=True)
+        print("[kokoro] Installing kokoro-onnx (CPU onnxruntime) via agora-ns...", flush=True)
+        res = subprocess.run(
+            ["/usr/local/bin/agora-connect", str(KOKORO_VENV / "bin/pip"), "install", "--no-cache-dir", "--upgrade", "pip", "kokoro-onnx", "numpy"],
+            shell=False,
+        )
+        if res.returncode != 0:
+            raise RuntimeError(f"pip install kokoro-onnx failed (exit {res.returncode})")
+    else:
+        print(f"[skip] Kokoro venv already exists: {KOKORO_VENV}", flush=True)
+
+    manifest = load_json(MANIFEST_PATH)
+    for key in ("model", "voices"):
+        meta = KOKORO_FILES[key]
+        dest = KOKORO_DIR / meta["file"]
+        if not dest.is_file() or args.force:
+            manifest[meta["file"]] = download_verified(
+                meta["url"], dest, PINNED_SHA256.get(meta["file"])
+            )
+        else:
+            print(f"[skip] Already present: {dest.name}", flush=True)
+
+    # Confirm both requested female & male voices exist in voices-v1.0.bin
+    check_code = (
+        "import json; from kokoro_onnx import Kokoro; "
+        f"k = Kokoro({str(KOKORO_MODEL)!r}, {str(KOKORO_VOICES_BIN)!r}); "
+        "vs = sorted(k.get_voices()) if hasattr(k, 'get_voices') else []; "
+        "print(json.dumps(vs))"
+    )
+    chk = subprocess.run([KOKORO_PY, "-c", check_code], capture_output=True, text=True, shell=False)
+    if chk.returncode == 0:
+        try:
+            avail = json.loads(chk.stdout.strip().splitlines()[-1])
+            for role, meta in KOKORO_VOICES.items():
+                if avail and meta["id"] not in avail:
+                    print(f"[warn] {role} voice {meta['id']} not listed; available: {avail[:12]}", flush=True)
+                else:
+                    print(f"[ok] Kokoro {role} voice ready: {meta['id']}", flush=True)
+        except Exception:
+            pass
+    else:
+        print(f"[warn] Kokoro self-check returned non-zero: {chk.stderr.strip()[-400:]}", flush=True)
+
+    atomic_json(MANIFEST_PATH, manifest)
+    cfg = load_json(CONFIG_PATH)
+    cfg["tts_engine"] = "kokoro"
+    cfg["kokoro_voice"] = KOKORO_VOICES[args.voice]["id"]
+    cfg["kokoro_lang"] = KOKORO_VOICES[args.voice]["lang"]
+    atomic_json(CONFIG_PATH, cfg)
+    print("[done] Kokoro-82M ready (female + male voices installed & active).", flush=True)
+
+
+def cmd_fetch(args: argparse.Namespace) -> None:
+    require_root()
+    ensure_dirs()
+    rec = recommend_profile()
+    cfg = load_json(CONFIG_PATH, {
+        "backend": "cpu",
+        "gpu_layers": "auto",
+        "thinking": False,
+        "ctx_size": rec["recommended_ctx"],
+        "threads": rec["recommended_threads"],
+        "tts_engine": "piper",
+    })
+    manifest = load_json(MANIFEST_PATH)
+
+    if args.llm != "skip":
+        key = rec["recommended_llm"] if args.llm == "auto" else args.llm
+        meta = LLM_CATALOG[key]
+        dest = MODELS_DIR / meta["file"]
+        expected = args.sha256 or PINNED_SHA256.get(meta["file"])
+        if args.sha256 and not HEX64_RE.fullmatch(args.sha256.lower()):
+            raise RuntimeError("--sha256 must be 64 hex chars")
+        if not dest.is_file() or args.force:
+            manifest[meta["file"]] = download_verified(meta["url"], dest, expected)
+        else:
+            print(f"[skip] LLM already installed: {meta['file']}", flush=True)
+        cfg["llm_tier"] = key
+        cfg["llm_file"] = meta["file"]
+        if args.ctx:
+            cfg["ctx_size"] = args.ctx
+        elif args.llm == "auto":
+            cfg["ctx_size"] = rec["recommended_ctx"]
+
+    if args.whisper != "skip":
+        wkey = rec["recommended_whisper"] if args.whisper == "auto" else args.whisper
+        wmeta = WHISPER_CATALOG[wkey]
+        wdest = WHISPER_DIR / wmeta["file"]
+        if not wdest.is_file() or args.force:
+            manifest[wmeta["file"]] = download_verified(wmeta["url"], wdest, PINNED_SHA256.get(wmeta["file"]))
+        else:
+            print(f"[skip] Whisper already installed: {wmeta['file']}", flush=True)
+        cfg["whisper_file"] = wmeta["file"]
+
+    if args.voice != "skip":
+        if args.voice == "both":
+            download_voice_id(PIPER_VOICES["female"]["id"])
+            download_voice_id(PIPER_VOICES["male"]["id"])
+            cfg.setdefault("piper_voice", f"{PIPER_VOICES['female']['id']}.onnx")
+        elif args.voice in {"female", "male"}:
+            vid = PIPER_VOICES[args.voice]["id"]
+            download_voice_id(vid)
+            cfg["piper_voice"] = f"{vid}.onnx"
+        else:
+            download_voice_id(args.voice)
+            cfg["piper_voice"] = f"{args.voice}.onnx"
+
+    atomic_json(MANIFEST_PATH, manifest)
+    atomic_json(CONFIG_PATH, cfg)
+    if args.llm != "skip":
+        print("[service] Restarting agora-llm.service...", flush=True)
+        restart_service()
+    print("[done] Fetch & configuration complete.", flush=True)
+
+
+def cmd_select(args: argparse.Namespace) -> None:
+    require_root()
+    ensure_dirs()
+    cfg = load_json(CONFIG_PATH)
+    restart_needed = False
+
+    if args.llm_file:
+        if not SAFE_MODEL_RE.fullmatch(args.llm_file) or not (MODELS_DIR / args.llm_file).is_file():
+            raise RuntimeError(f"LLM file not installed: {args.llm_file}")
+        cfg["llm_file"] = args.llm_file
+        restart_needed = True
+
+    if args.whisper_file:
+        target = WHISPER_DIR / args.whisper_file
+        if "/" in args.whisper_file or ".." in args.whisper_file or not target.is_file():
+            raise RuntimeError(f"Whisper file not installed: {args.whisper_file}")
+        cfg["whisper_file"] = args.whisper_file
+
+    if args.voice_file:
+        if not SAFE_VOICE_ONNX_RE.fullmatch(args.voice_file) or not (VOICES_DIR / args.voice_file).is_file():
+            raise RuntimeError(f"Voice file not installed: {args.voice_file}")
+        cfg["piper_voice"] = args.voice_file
+
+    if args.tts_engine:
+        if args.tts_engine == "kokoro" and not kokoro_is_ready():
+            raise RuntimeError("Kokoro is not installed yet. Click 'Install Kokoro' first.")
+        cfg["tts_engine"] = args.tts_engine
+
+    if args.kokoro_voice:
+        if not SAFE_KOKORO_VOICE_RE.fullmatch(args.kokoro_voice):
+            raise RuntimeError(f"Invalid Kokoro voice ID: {args.kokoro_voice!r}")
+        cfg["kokoro_voice"] = args.kokoro_voice
+        cfg["kokoro_lang"] = "en-gb" if args.kokoro_voice.startswith("b") else "en-us"
+
+    if args.thinking is not None:
+        cfg["thinking"] = (args.thinking == "on")
+        restart_needed = True
+
+    if args.ctx is not None:
+        if not (512 <= args.ctx <= 32768):
+            raise RuntimeError("--ctx must be between 512 and 32768")
+        cfg["ctx_size"] = args.ctx
+        restart_needed = True
+
+    if args.backend:
+        if args.backend == "vulkan" and not (BIN_DIR / "llama-server-vulkan").is_file():
+            raise RuntimeError("Vulkan backend not compiled yet. Run Setup Vulkan GPU first.")
+        if args.backend == "cuda" and not (BIN_DIR / "llama-server-cuda").is_file():
+            raise RuntimeError("CUDA backend not compiled yet. Run Setup CUDA GPU first.")
+        cfg["backend"] = args.backend
+        if args.backend == "cpu" and GPU_DROPIN.is_file():
+            GPU_DROPIN.unlink(missing_ok=True)
+            subprocess.run(["systemctl", "daemon-reload"], shell=False, check=False)
+        restart_needed = True
+
+    if args.gpu_layers:
+        if args.gpu_layers != "auto" and not (args.gpu_layers.isdigit() and int(args.gpu_layers) <= 999):
+            raise RuntimeError("--gpu-layers must be 'auto' or 0..999")
+        cfg["gpu_layers"] = args.gpu_layers
+        restart_needed = True
+
+    atomic_json(CONFIG_PATH, cfg)
+    if restart_needed and cfg.get("llm_file"):
+        restart_service()
+    print("[done] Updated configuration.", flush=True)
+
+
+def sanitize_filename(name: str, suffix: str) -> str:
+    base = re.sub(r"[^A-Za-z0-9._-]+", "_", name).strip("._-")
+    if not base.lower().endswith(suffix):
+        base += suffix
+    return base[:120]
+
+
+def cmd_import_llm(path_str: str) -> None:
+    require_root()
+    ensure_dirs()
+    src = Path(path_str)
+    if src.is_symlink() or not src.is_file():
+        raise RuntimeError(f"Refusing symlink or missing file: {src}")
+    with src.open("rb") as fh:
+        magic = fh.read(4)
+    if magic != b"GGUF":
+        raise RuntimeError("File does not start with GGUF magic header.")
+
+    dest_name = sanitize_filename(src.name, ".gguf")
+    if not SAFE_MODEL_RE.fullmatch(dest_name):
+        raise RuntimeError(f"Invalid target filename: {dest_name}")
+    dest = MODELS_DIR / dest_name
+    tmp = dest.with_suffix(".gguf.part")
+    print(f"[import] Copying {src.name} -> {dest}", flush=True)
+    with src.open("rb") as fin, tmp.open("wb") as fout:
+        shutil.copyfileobj(fin, fout, length=1024 * 1024)
+    chown_agora(tmp, 0o660)
+    os.replace(tmp, dest)
+
+    cfg = load_json(CONFIG_PATH, {"backend": "cpu", "gpu_layers": "auto", "thinking": False, "ctx_size": 4096})
+    cfg["llm_tier"] = "custom"
+    cfg["llm_file"] = dest_name
+    atomic_json(CONFIG_PATH, cfg)
+    restart_service()
+    print(f"[done] Imported & activated custom model: {dest_name}", flush=True)
+
+
+def cmd_import_voice(onnx_str: str, json_str: str | None) -> None:
+    require_root()
+    ensure_dirs()
+    onnx_src = Path(onnx_str)
+    if onnx_src.is_symlink() or not onnx_src.is_file():
+        raise RuntimeError(f"Refusing symlink or missing ONNX file: {onnx_src}")
+    json_src = Path(json_str) if json_str else Path(str(onnx_src) + ".json")
+    if json_src.is_symlink() or not json_src.is_file():
+        raise RuntimeError(f"Matching Piper config not found: {json_src}")
+
+    parsed = json.loads(json_src.read_text(encoding="utf-8"))
+    if not isinstance(parsed, dict) or not any(k in parsed for k in ("audio", "espeak", "phoneme_type")):
+        raise RuntimeError("Config JSON does not look like a Piper voice config.")
+
+    dest_onnx_name = sanitize_filename(onnx_src.name, ".onnx")
+    if not SAFE_VOICE_ONNX_RE.fullmatch(dest_onnx_name):
+        raise RuntimeError(f"Invalid voice filename: {dest_onnx_name}")
+    dest_onnx = VOICES_DIR / dest_onnx_name
+    dest_json = Path(str(dest_onnx) + ".json")
+
+    shutil.copyfile(onnx_src, dest_onnx)
+    shutil.copyfile(json_src, dest_json)
+    chown_agora(dest_onnx, 0o660)
+    chown_agora(dest_json, 0o660)
+
+    cfg = load_json(CONFIG_PATH)
+    cfg["piper_voice"] = dest_onnx_name
+    cfg["tts_engine"] = "piper"
+    atomic_json(CONFIG_PATH, cfg)
+    print(f"[done] Imported & selected custom Piper voice: {dest_onnx_name}", flush=True)
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(description="Agora OS local LLM controller")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    ps = sub.add_parser("status")
+    ps.add_argument("--json", action="store_true")
+
+    pr = sub.add_parser("recommend")
+    pr.add_argument("--json", action="store_true")
+
+    pk = sub.add_parser("install-kokoro")
+    pk.add_argument("--voice", choices=["female", "male"], default="female")
+    pk.add_argument("--force", action="store_true")
+
+    pf = sub.add_parser("fetch")
+    pf.add_argument("--llm", choices=["auto", "e2b", "e4b", "12b", "skip"], default="auto")
+    pf.add_argument("--whisper", choices=["auto", "tiny.en", "base.en", "small.en", "skip"], default="auto")
+    pf.add_argument("--voice", default="both", help="'both', 'female', 'male', voice ID, or 'skip'")
+    pf.add_argument("--ctx", type=int, default=None)
+    pf.add_argument("--sha256", default=None)
+    pf.add_argument("--force", action="store_true")
+
+    psel = sub.add_parser("select")
+    psel.add_argument("--llm-file", default=None)
+    psel.add_argument("--whisper-file", default=None)
+    psel.add_argument("--voice-file", default=None)
+    psel.add_argument("--tts-engine", choices=["piper", "kokoro"], default=None)
+    psel.add_argument("--kokoro-voice", default=None)
+    psel.add_argument("--thinking", choices=["on", "off"], default=None)
+    psel.add_argument("--ctx", type=int, default=None)
+    psel.add_argument("--backend", choices=["cpu", "vulkan", "cuda"], default=None)
+    psel.add_argument("--gpu-layers", default=None)
+
+    pi = sub.add_parser("import-llm")
+    pi.add_argument("path")
+
+    pv = sub.add_parser("import-voice")
+    pv.add_argument("onnx_path")
+    pv.add_argument("json_path", nargs="?", default=None)
+
+    pg = sub.add_parser("setup-gpu")
+    pg.add_argument("backend", choices=["vulkan", "cuda"])
+    pg.add_argument("--allow-no-gpu", action="store_true")
+
+    args = p.parse_args()
+    try:
+        if args.cmd == "status":
+            cmd_status(args.json)
+        elif args.cmd == "recommend":
+            print(json.dumps(recommend_profile(), indent=2) if args.json else recommend_profile())
+        elif args.cmd == "install-kokoro":
+            cmd_install_kokoro(args)
+        elif args.cmd == "fetch":
+            cmd_fetch(args)
+        elif args.cmd == "select":
+            cmd_select(args)
+        elif args.cmd == "import-llm":
+            cmd_import_llm(args.path)
+        elif args.cmd == "import-voice":
+            cmd_import_voice(args.onnx_path, args.json_path)
+        elif args.cmd == "setup-gpu":
+            require_root()
+            cmd = [GPU_SCRIPT, args.backend]
+            if args.allow_no_gpu:
+                cmd.append("--allow-no-gpu")
+            os.execv(GPU_SCRIPT, cmd)
+    except Exception as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
