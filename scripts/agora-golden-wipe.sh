@@ -37,8 +37,9 @@ fi
 
 if [ "$AUTO_YES" -ne 1 ]; then
     echo "WARNING: This will PERMANENTLY wipe node keys, Tor .onion keys, identity backups,"
-    echo "WireGuard/Wi-Fi profiles, published services, Agora-Store apps & sandboxes, SQLite DBs,"
-    echo "Tor Browser bundle, user caches, logs, swap, and free disk space on this VM."
+    echo "WireGuard/Wi-Fi profiles, published services, Agora-Store apps & sandboxes,"
+    echo "on-demand Wine packages & prefixes, SQLite DBs, Tor Browser bundle, user caches,"
+    echo "logs, swap, and free disk space on this VM."
     read -r -p "Type 'WIPE AGORA' to proceed: " confirm
     if [ "$confirm" != "WIPE AGORA" ]; then
         echo "Aborted."
@@ -46,7 +47,7 @@ if [ "$AUTO_YES" -ne 1 ]; then
     fi
 fi
 
-echo "[1/7] Stopping VPN, Portal, Store, sandboxes, Tor Browser, agora-onion, and agora-daemon..."
+echo "[1/7] Stopping VPN, Portal, Store, sandboxes, Wine, Tor Browser, agora-onion, and agora-daemon..."
 if [ -x /usr/local/sbin/agora-vpn ]; then
     /usr/local/sbin/agora-vpn disconnect --json >/dev/null 2>&1 || true
 fi
@@ -54,6 +55,7 @@ if [ -x /opt/agora/viewer/agora_portal.py ]; then
     su - "$AGORA_USER" -c '/opt/agora/viewer/agora_portal.py --quit' >/dev/null 2>&1 || true
 fi
 pkill -u "$AGORA_USER" -f 'agora_portal\.py|agora_store\.py|agora-tor-session|torbrowser/tbb' 2>/dev/null || true
+pkill -u "$AGORA_USER" -f 'agora_wine_gui\.py|wineserver|agora-wine-entry' 2>/dev/null || true
 pkill -u "$AGORA_USER" -x bwrap 2>/dev/null || true
 sleep 0.5
 systemctl disable --now agora-onion.service 2>/dev/null || true
@@ -120,7 +122,7 @@ rm -rf /home/*/.local/state/wireplumber
 echo "[2/7] Scrubbing WireGuard profiles, Wi-Fi credentials, node/.onion keys, services, and SQLite DBs..."
 rm -rf /var/lib/agora/vpn/profiles/* /var/lib/agora/vpn/state.json
 rm -f /run/agora/vpn-active /run/agora/dhcp-resolv.conf /run/agora/svc-bridge.sock /run/agora/onions.json
-rm -rf /var/lib/agora/wifi/networks.json /run/agora-wifi/*
+rm -rf /var/lib/agora/wifi/networks.json /var/lib/agora-wifi/*
 rm -rf /var/lib/agora/node/*
 rm -rf /var/lib/agora/sites/* 2>/dev/null || true
 rm -rf /var/lib/agora/services/* /var/lib/agora/services.json /var/lib/agora/onions.json 2>/dev/null || true
@@ -135,11 +137,12 @@ find /var/lib/agora -maxdepth 2 \
     \( -name "*.db" -o -name "*.db-wal" -o -name "*.db-shm" -o -name "*.sqlite*" \) -delete
 find /var/lib/agora -type f \( -name 'secret.key' -o -name 'secret.key.*' \) -size 0c -delete
 
-echo "[3/7] Scrubbing ${AGORA_HOME} user state, sandboxes, backups, browser profiles, Tor bundle, caches, and stray .conf files..."
+echo "[3/7] Scrubbing ${AGORA_HOME} user state, sandboxes, Wine prefixes, backups, browser profiles, Tor bundle, caches, and stray .conf files..."
 rm -rf \
     "${AGORA_HOME}/.config/agora" \
     "${AGORA_HOME}/.local/share/agora" \
     "${AGORA_HOME}/.agora-sandboxes" \
+    "${AGORA_HOME}/.agora-wine-prefixes" \
     "${AGORA_HOME}/.local/share/torbrowser" \
     "${AGORA_HOME}/.config/torbrowser" \
     "${AGORA_HOME}/Tor Browser" \
@@ -156,7 +159,7 @@ find "${AGORA_HOME}" -maxdepth 2 -type f \
     \( -name 'agora-backup-*' -o -name 'agora-identity-*' -o -name '*.agora-backup*' -o -name '*.agbak' \) \
     -delete 2>/dev/null || true
 
-echo "[4/7] Purging Agora-Store apps, resetting machine-id, DHCP DUIDs, SSH host keys, apt caches, temp dirs, and logs..."
+echo "[4/7] Purging Agora-Store & on-demand Wine apps, resetting machine-id, DHCP DUIDs, SSH host keys, apt caches, temp dirs, and logs..."
 if [ -d /usr/local/share/applications ]; then
     while IFS= read -r desktop_file; do
         [ -n "$desktop_file" ] && rm -f "$desktop_file"
@@ -195,6 +198,18 @@ PY
     fi
 fi
 
+# Purge on-demand Wine packages if tested on the build VM (keeps agora-wine launcher & GUI in .ova)
+WINE_PKGS=()
+for wpkg in wine wine64 wine32:i386 libwine libwine:i386; do
+    if dpkg-query -W -f='${db:Status-Status}\n' "$wpkg" 2>/dev/null | grep -qx 'installed'; then
+        WINE_PKGS+=("$wpkg")
+    fi
+done
+if [ "${#WINE_PKGS[@]}" -gt 0 ]; then
+    echo "  Purging on-demand Wine packages: ${WINE_PKGS[*]}"
+    DEBIAN_FRONTEND=noninteractive apt-get purge -y -- "${WINE_PKGS[@]}" >/dev/null 2>&1 || true
+fi
+
 truncate -s 0 /etc/machine-id
 rm -f /var/lib/dbus/machine-id
 ln -sf /etc/machine-id /var/lib/dbus/machine-id
@@ -204,6 +219,15 @@ rm -f /etc/ssh/ssh_host_*
 truncate -s 0 /etc/netns/agora-ns/resolv.conf 2>/dev/null || true
 
 DEBIAN_FRONTEND=noninteractive apt-get autoremove --purge -y >/dev/null 2>&1 || true
+
+# Remove i386 foreign architecture only after autoremove confirms no :i386 packages remain
+if dpkg --print-foreign-architectures 2>/dev/null | grep -qx 'i386'; then
+    if ! dpkg-query -W -f='${Architecture} ${db:Status-Status}\n' 2>/dev/null | grep -qx 'i386 installed'; then
+        echo "  Removing unused i386 foreign architecture..."
+        dpkg --remove-architecture i386 >/dev/null 2>&1 || true
+    fi
+fi
+
 apt-get clean
 rm -rf /var/lib/apt/lists/*
 
