@@ -41,8 +41,11 @@ from PyQt6.QtWidgets import (
 
 sys.path.insert(0, "/opt/agora/assistant")
 import agora_docs_rag  # noqa: E402
+import agora_web_search  # noqa: E402
 
 SOCK_PATH = "/run/agora-llm/llm.sock"
+SINGLE_SOCK_DIR = Path.home() / ".cache" / "agora-assistant"
+SINGLE_SOCK_PATH = SINGLE_SOCK_DIR / "tray.sock"
 CONFIG_PATH = Path("/var/lib/agora/llm/config.json")
 WHISPER_DIR = Path("/var/lib/agora/llm/whisper")
 VOICES_DIR = Path("/var/lib/agora/llm/voices")
@@ -74,7 +77,10 @@ QFrame#userBubble { background: #1b2a1f; border: 1px solid #2d4e35; border-radiu
 QFrame#botBubble { background: #181818; border: 1px solid #2a2a2e; border-radius: 4px; }
 QFrame#codeCard { background: #0e0e0e; border: 1px solid #2e2e34; border-radius: 4px; }
 QFrame#codeHeader { background: #16161a; border-bottom: 1px solid #26262a; }
+QFrame#sourcesCard { background: #0e0e0e; border: 1px solid #593524; border-radius: 4px; }
+QFrame#sourcesHeader { background: #1e1612; border-bottom: 1px solid #3d2519; }
 QCheckBox::indicator { width: 14px; height: 14px; }
+QCheckBox#webToggle:checked { color: #e06c3a; font-weight: bold; }
 """
 
 FENCE_RE = re.compile(r"```([^\n`]*)\n(.*?)```", re.DOTALL)
@@ -119,6 +125,80 @@ def pipewire_ready() -> bool:
         return res.returncode == 0
     except Exception:
         return False
+
+
+def try_signal_existing_instance(cmd: str) -> bool:
+    """Return True if another agora_tray instance accepted our command."""
+    if not SINGLE_SOCK_PATH.exists():
+        return False
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(1.0)
+            s.connect(str(SINGLE_SOCK_PATH))
+            s.sendall((cmd + "\n").encode("utf-8"))
+        return True
+    except OSError:
+        return False
+
+
+class SingleInstanceServer(QObject):
+    command_received = pyqtSignal(str)
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._stop = False
+        self._srv: socket.socket | None = None
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> bool:
+        try:
+            SINGLE_SOCK_DIR.mkdir(parents=True, exist_ok=True)
+            os.chmod(SINGLE_SOCK_DIR, 0o700)
+            if SINGLE_SOCK_PATH.exists():
+                SINGLE_SOCK_PATH.unlink(missing_ok=True)
+            srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            srv.bind(str(SINGLE_SOCK_PATH))
+            os.chmod(SINGLE_SOCK_PATH, 0o600)
+            srv.listen(4)
+            srv.settimeout(0.5)
+            self._srv = srv
+            self._thread = threading.Thread(target=self._loop, daemon=True)
+            self._thread.start()
+            return True
+        except OSError:
+            return False
+
+    def _loop(self) -> None:
+        assert self._srv is not None
+        while not self._stop:
+            try:
+                conn, _ = self._srv.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            try:
+                conn.settimeout(1.0)
+                data = conn.recv(64).decode("utf-8", errors="ignore").strip().lower()
+                if data in {"toggle", "show", "hide"}:
+                    self.command_received.emit(data)
+            except OSError:
+                pass
+            finally:
+                conn.close()
+
+    def stop(self) -> None:
+        self._stop = True
+        if self._srv is not None:
+            try:
+                self._srv.close()
+            except OSError:
+                pass
+            self._srv = None
+        try:
+            SINGLE_SOCK_PATH.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 def split_markdown_segments(text: str) -> list[tuple[str, str, str]]:
@@ -484,7 +564,6 @@ class SpeechCoordinator(QObject):
                     self._emit_speaking_if_idle()
                 continue
 
-            # Enqueue into bounded playback queue without deadlocking on interrupt()
             queued = False
             while not self._closing:
                 with self._lock:
@@ -554,13 +633,28 @@ class UnixHTTPConnection(http.client.HTTPConnection):
         self.sock = sock
 
 
-class LLMStreamWorker(QThread):
-    token_received = pyqtSignal(str)
-    finished_reply = pyqtSignal(str)
-    error_occurred = pyqtSignal(str)
+class WebSearchWorker(QThread):
+    finished_search = pyqtSignal(int, object)
 
-    def __init__(self, messages: list[dict], max_tokens: int = 768):
+    def __init__(self, req_id: int, query: str, max_results: int = 5):
         super().__init__()
+        self.req_id = req_id
+        self.query = query
+        self.max_results = max_results
+
+    def run(self) -> None:
+        outcome = agora_web_search.search_web(self.query, max_results=self.max_results)
+        self.finished_search.emit(self.req_id, outcome)
+
+
+class LLMStreamWorker(QThread):
+    token_received = pyqtSignal(int, str)
+    finished_reply = pyqtSignal(int, str)
+    error_occurred = pyqtSignal(int, str)
+
+    def __init__(self, req_id: int, messages: list[dict], max_tokens: int = 768):
+        super().__init__()
+        self.req_id = req_id
         self.messages = messages
         self.max_tokens = max_tokens
         self._stop = False
@@ -570,7 +664,7 @@ class LLMStreamWorker(QThread):
 
     def run(self) -> None:
         if not Path(SOCK_PATH).exists():
-            self.error_occurred.emit("LLM socket not found (/run/agora-llm/llm.sock). Check Models & GPU tab.")
+            self.error_occurred.emit(self.req_id, "LLM socket not found (/run/agora-llm/llm.sock). Check Models & GPU tab.")
             return
         full_text: list[str] = []
         conn = None
@@ -586,7 +680,7 @@ class LLMStreamWorker(QThread):
             resp = conn.getresponse()
             if resp.status != 200:
                 body = resp.read(512).decode("utf-8", errors="replace")
-                self.error_occurred.emit(f"Server returned HTTP {resp.status}: {body}")
+                self.error_occurred.emit(self.req_id, f"Server returned HTTP {resp.status}: {body}")
                 return
             while not self._stop:
                 line = resp.readline()
@@ -604,12 +698,12 @@ class LLMStreamWorker(QThread):
                     chunk = delta.get("content") or ""
                     if chunk:
                         full_text.append(chunk)
-                        self.token_received.emit(chunk)
+                        self.token_received.emit(self.req_id, chunk)
                 except Exception:
                     continue
-            self.finished_reply.emit("".join(full_text))
+            self.finished_reply.emit(self.req_id, "".join(full_text))
         except Exception as exc:
-            self.error_occurred.emit(f"LLM stream error: {exc}")
+            self.error_occurred.emit(self.req_id, f"LLM stream error: {exc}")
         finally:
             if conn:
                 try:
@@ -697,15 +791,65 @@ class CodeCard(QFrame):
         QTimer.singleShot(1500, lambda: self.btn.setText("Copy"))
 
 
+class SourcesCard(QFrame):
+    """Copyable web source list kept strictly caged (no external link launches)."""
+
+    def __init__(self, sources: list[agora_web_search.SearchResult], engine: str = "ddg"):
+        super().__init__()
+        self.setObjectName("sourcesCard")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+
+        hdr = QFrame()
+        hdr.setObjectName("sourcesHeader")
+        hl = QHBoxLayout(hdr)
+        hl.setContentsMargins(8, 3, 8, 3)
+        lbl = QLabel(f"Web Sources ({engine} via agora-ns — open in caged browser)")
+        lbl.setStyleSheet("color:#e06c3a;font-size:11px;font-weight:bold;background:transparent;")
+        hl.addWidget(lbl)
+        hl.addStretch()
+        lay.addWidget(hdr)
+
+        for idx, item in enumerate(sources, 1):
+            row = QHBoxLayout()
+            row.setContentsMargins(8, 4, 8, 4)
+            row.setSpacing(6)
+            short_url = item.url if len(item.url) <= 68 else item.url[:65] + "…"
+            txt = QLabel(f"[{idx}] {item.title}\n{short_url}")
+            txt.setTextFormat(Qt.TextFormat.PlainText)
+            txt.setWordWrap(True)
+            txt.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            txt.setStyleSheet("color:#c8c8d0;font-size:11px;background:transparent;")
+            btn = QPushButton("Copy URL")
+            btn.setObjectName("copyBtn")
+            btn.clicked.connect(lambda _=False, u=item.url, b=btn: self._copy(u, b))
+            row.addWidget(txt, 1)
+            row.addWidget(btn)
+            lay.addLayout(row)
+
+    @staticmethod
+    def _copy(url: str, btn: QPushButton) -> None:
+        QApplication.clipboard().setText(url)
+        btn.setText("Copied!")
+        QTimer.singleShot(1500, lambda: btn.setText("Copy URL"))
+
+
 class MessageBubble(QFrame):
     def __init__(self, role: str, text: str):
         super().__init__()
         self.role = role
+        self._sources: list[agora_web_search.SearchResult] = []
+        self._source_engine = ""
         self.setObjectName("userBubble" if role == "user" else "botBubble")
         self.lay = QVBoxLayout(self)
         self.lay.setContentsMargins(10, 8, 10, 8)
         self.lay.setSpacing(6)
         self.set_text(text)
+
+    def set_sources(self, sources: list[agora_web_search.SearchResult], engine: str = "ddg") -> None:
+        self._sources = list(sources)
+        self._source_engine = engine
 
     def set_text(self, text: str) -> None:
         while self.lay.count():
@@ -742,22 +886,35 @@ class MessageBubble(QFrame):
                 lbl.setStyleSheet("background:transparent;")
                 self.lay.addWidget(lbl)
 
+        if self._sources:
+            self.lay.addWidget(SourcesCard(self._sources, self._source_engine))
+
 
 class AgoraAssistantWindow(QWidget):
     def __init__(self, tray: QSystemTrayIcon):
         super().__init__()
         self.tray = tray
         self.setWindowTitle("Agora OS — Local AI Assistant")
+        # Utility/Tool window: compact titlebar + close button, requests skip-taskbar
+        # on X11/Muffin so opening the assistant doesn't crowd the panel window list.
+        self.setWindowFlags(
+            Qt.WindowType.Tool
+            | Qt.WindowType.WindowTitleHint
+            | Qt.WindowType.WindowCloseButtonHint
+        )
         self.resize(540, 720)
         self.setStyleSheet(DARK_QSS)
         self.setWindowIcon(make_tray_icon("#35a854"))
 
         self.history: list[dict] = []
         self.current_cfg: dict = load_cfg()
+        self._req_id = 0
+        self.web_worker: WebSearchWorker | None = None
         self.stream_worker: LLMStreamWorker | None = None
         self.sentence_splitter: SentenceStreamSplitter | None = None
         self.active_bot_bubble: MessageBubble | None = None
         self.active_bot_text = ""
+        self._pending_prompt = ""
         self.render_dirty = False
         self.render_timer = QTimer(self)
         self.render_timer.setInterval(90)
@@ -802,7 +959,7 @@ class AgoraAssistantWindow(QWidget):
             right_pad = max(0, frame.right() - geo.right())
             self._wm_pads = (top_pad, bottom_pad, left_pad, right_pad)
         else:
-            top_pad, bottom_pad, left_pad, right_pad = getattr(self, "_wm_pads", (34, 2, 2, 2))
+            top_pad, bottom_pad, left_pad, right_pad = getattr(self, "_wm_pads", (28, 2, 2, 2))
 
         max_h = max(420, avail.height() - top_pad - bottom_pad - margin * 2)
         max_w = max(420, avail.width() - left_pad - right_pad - margin * 2)
@@ -832,8 +989,22 @@ class AgoraAssistantWindow(QWidget):
         event.ignore()
         self.hide()
 
+    def toggle_visible(self) -> None:
+        if self.isVisible():
+            self.hide()
+        else:
+            self.show()
+            self.raise_()
+            self.activateWindow()
+
     def _on_speaking_changed(self, active: bool) -> None:
         self.shush_btn.setEnabled(active)
+
+    def _is_busy(self) -> bool:
+        return bool(
+            (self.web_worker and self.web_worker.isRunning())
+            or (self.stream_worker and self.stream_worker.isRunning())
+        )
 
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
@@ -872,17 +1043,27 @@ class AgoraAssistantWindow(QWidget):
         cl.addWidget(self.scroll, 1)
 
         toggles = QHBoxLayout()
-        self.rag_chk = QCheckBox("Docs RAG")
+        self.rag_chk = QCheckBox("Docs")
         self.rag_chk.setChecked(True)
-        self.auto_send_chk = QCheckBox("Auto-Send Mic")
+        self.rag_chk.setToolTip("Include local Agora OS docs (FTS5 RAG from /opt/agora/docs/)")
+        self.web_chk = QCheckBox("Web")
+        self.web_chk.setObjectName("webToggle")
+        self.web_chk.setChecked(False)
+        self.web_chk.setToolTip(
+            "Single-shot SearXNG web search via agora-connect (auto-resets off after send)"
+        )
+        self.auto_send_chk = QCheckBox("Auto-Send")
         self.auto_send_chk.setChecked(True)
-        self.speak_chk = QCheckBox("Auto-Speak")
+        self.auto_send_chk.setToolTip("Automatically send transcribed microphone prompt")
+        self.speak_chk = QCheckBox("Speak")
+        self.speak_chk.setToolTip("Stream reply sentences aloud using Piper or Kokoro")
         self.speak_chk.toggled.connect(lambda on: None if on else self.speech.interrupt())
         self.shush_btn = QPushButton("Mute")
         self.shush_btn.setEnabled(False)
         self.shush_btn.setToolTip("Stop current voice playback")
         self.shush_btn.clicked.connect(self.speech.interrupt)
         toggles.addWidget(self.rag_chk)
+        toggles.addWidget(self.web_chk)
         toggles.addWidget(self.auto_send_chk)
         toggles.addWidget(self.speak_chk)
         toggles.addStretch()
@@ -923,7 +1104,6 @@ class AgoraAssistantWindow(QWidget):
         self.rec_lbl.setStyleSheet("color:#7ee787;background:#181818;border:1px solid #2d4e35;padding:6px;border-radius:3px;")
         sl.addWidget(self.rec_lbl)
 
-        # LLM section
         sl.addWidget(QLabel("LLM Model (Download or Switch)"))
         llm_row = QHBoxLayout()
         self.llm_combo = QComboBox()
@@ -949,7 +1129,6 @@ class AgoraAssistantWindow(QWidget):
         inst_row.addWidget(apply_llm_btn)
         sl.addLayout(inst_row)
 
-        # Whisper & Piper section
         sl.addWidget(QLabel("Whisper STT & Piper Voices (Fast CPU TTS)"))
         voice_row = QHBoxLayout()
         self.whisper_combo = QComboBox()
@@ -976,7 +1155,6 @@ class AgoraAssistantWindow(QWidget):
         active_v_row.addWidget(btn_byo_voice)
         sl.addLayout(active_v_row)
 
-        # Active TTS Engine & Kokoro-82M section
         sl.addWidget(QLabel("TTS Engine & Kokoro-82M (Natural Male + Female Voices)"))
         eng_row = QHBoxLayout()
         self.engine_combo = QComboBox()
@@ -1005,7 +1183,6 @@ class AgoraAssistantWindow(QWidget):
         k_row.addWidget(btn_use_kokoro)
         sl.addLayout(k_row)
 
-        # Thinking & GPU backend controls
         opts_row = QHBoxLayout()
         self.thinking_chk = QCheckBox("Thinking mode (slower on CPU)")
         self.thinking_chk.toggled.connect(self._toggle_thinking)
@@ -1236,8 +1413,16 @@ class AgoraAssistantWindow(QWidget):
         return bubble
 
     def _clear_chat(self) -> None:
+        self._req_id += 1
+        if self.stream_worker:
+            self.stream_worker.stop()
+        self.render_timer.stop()
         self.speech.interrupt()
         self.history.clear()
+        self.active_bot_bubble = None
+        self.sentence_splitter = None
+        self.send_btn.setEnabled(True)
+        self.stop_btn.setEnabled(False)
         while self.msg_layout.count() > 1:
             item = self.msg_layout.takeAt(0)
             if item.widget():
@@ -1250,7 +1435,7 @@ class AgoraAssistantWindow(QWidget):
         engine = cfg.get("tts_engine", "piper")
         if engine == "kokoro":
             if not (Path(KOKORO_PY).is_file() and KOKORO_MODEL.is_file() and KOKORO_VOICES_BIN.is_file()):
-                self.log_box.appendPlainText("[TTS] Kokoro not installed; falling back skipped.")
+                self.log_box.appendPlainText("[TTS] Kokoro not installed.")
                 return
             voice_id = cfg.get("kokoro_voice", "af_heart")
             lang = cfg.get("kokoro_lang", "en-gb" if voice_id.startswith("b") else "en-us")
@@ -1263,12 +1448,62 @@ class AgoraAssistantWindow(QWidget):
 
     def _send_message(self) -> None:
         prompt = self.input_box.text().strip()
-        if not prompt or (self.stream_worker and self.stream_worker.isRunning()):
+        if not prompt or self._is_busy():
             return
+
+        use_web = self.web_chk.isChecked()
+        # Single-shot auto-reset: next prompt starts offline again.
+        if use_web:
+            self.web_chk.setChecked(False)
+
         self.speech.interrupt()
         self.input_box.clear()
         self._append_bubble("user", prompt)
 
+        self._req_id += 1
+        req_id = self._req_id
+        self._pending_prompt = prompt
+        self.active_bot_text = ""
+        self.send_btn.setEnabled(False)
+        self.stop_btn.setEnabled(True)
+
+        if use_web:
+            self.active_bot_bubble = self._append_bubble("assistant", "Searching SearXNG via `agora-ns`…")
+            self.web_worker = WebSearchWorker(req_id, prompt, max_results=5)
+            self.web_worker.finished_search.connect(self._on_web_done)
+            self.web_worker.start()
+            return
+
+        self.active_bot_bubble = self._append_bubble("assistant", "…")
+        self._start_llm(req_id, prompt, None)
+
+    def _on_web_done(self, req_id: int, outcome: agora_web_search.SearchOutcome) -> None:
+        if req_id != self._req_id:
+            return
+        if not outcome.ok:
+            if self.active_bot_bubble:
+                self.active_bot_bubble.set_text(
+                    f"**Web search failed:** {outcome.error}\n\n"
+                    "No answer was generated from stale local weights. "
+                    "Send again without **Web** to answer offline, or re-enable **Web** to retry."
+                )
+            if not self.input_box.text().strip() and self._pending_prompt:
+                self.input_box.setText(self._pending_prompt)
+            self.send_btn.setEnabled(True)
+            self.stop_btn.setEnabled(False)
+            return
+
+        if self.active_bot_bubble:
+            self.active_bot_bubble.set_sources(outcome.results, outcome.engine)
+            self.active_bot_bubble.set_text(f"Found {len(outcome.results)} results via `{outcome.engine}`. Generating…")
+        self._start_llm(req_id, self._pending_prompt, outcome)
+
+    def _start_llm(
+        self,
+        req_id: int,
+        prompt: str,
+        web_outcome: agora_web_search.SearchOutcome | None,
+    ) -> None:
         sys_prompt = (
             "You are the offline Agora OS desktop assistant. Give concise, accurate Linux answers. "
             "Put shell commands in fenced ```bash blocks. Remember the root desktop namespace is loopback-only "
@@ -1279,24 +1514,26 @@ class AgoraAssistantWindow(QWidget):
             if ctx:
                 sys_prompt += "\n\nRelevant Agora OS docs:\n" + ctx
 
+        if web_outcome is not None and web_outcome.ok:
+            web_ctx = agora_web_search.format_for_prompt(web_outcome)
+            if web_ctx:
+                sys_prompt += "\n\n" + web_ctx
+
         self.history.append({"role": "user", "content": prompt})
         trimmed = self.history[-8:]
         messages = [{"role": "system", "content": sys_prompt}, *trimmed]
 
-        self.active_bot_text = ""
         self.sentence_splitter = SentenceStreamSplitter()
-        self.active_bot_bubble = self._append_bubble("assistant", "…")
-        self.send_btn.setEnabled(False)
-        self.stop_btn.setEnabled(True)
-
-        self.stream_worker = LLMStreamWorker(messages)
+        self.stream_worker = LLMStreamWorker(req_id, messages)
         self.stream_worker.token_received.connect(self._on_token)
         self.stream_worker.finished_reply.connect(self._on_reply_done)
         self.stream_worker.error_occurred.connect(self._on_reply_error)
         self.render_timer.start()
         self.stream_worker.start()
 
-    def _on_token(self, chunk: str) -> None:
+    def _on_token(self, req_id: int, chunk: str) -> None:
+        if req_id != self._req_id:
+            return
         self.active_bot_text += chunk
         self.render_dirty = True
         if self.speak_chk.isChecked() and self.sentence_splitter:
@@ -1309,7 +1546,9 @@ class AgoraAssistantWindow(QWidget):
             self.render_dirty = False
             self.scroll.verticalScrollBar().setValue(self.scroll.verticalScrollBar().maximum())
 
-    def _on_reply_done(self, full: str) -> None:
+    def _on_reply_done(self, req_id: int, full: str) -> None:
+        if req_id != self._req_id:
+            return
         self.render_timer.stop()
         if self.active_bot_bubble:
             self.active_bot_bubble.set_text(full or "(empty response)")
@@ -1322,7 +1561,9 @@ class AgoraAssistantWindow(QWidget):
                 self._enqueue_tts(sentence)
         self.sentence_splitter = None
 
-    def _on_reply_error(self, msg: str) -> None:
+    def _on_reply_error(self, req_id: int, msg: str) -> None:
+        if req_id != self._req_id:
+            return
         self.render_timer.stop()
         self.sentence_splitter = None
         if self.active_bot_bubble:
@@ -1331,9 +1572,16 @@ class AgoraAssistantWindow(QWidget):
         self.stop_btn.setEnabled(False)
 
     def _stop_generation(self) -> None:
+        self._req_id += 1
+        self.render_timer.stop()
         if self.stream_worker:
             self.stream_worker.stop()
+        self.sentence_splitter = None
         self.speech.interrupt()
+        self.send_btn.setEnabled(True)
+        self.stop_btn.setEnabled(False)
+        if self.active_bot_bubble and not self.active_bot_text:
+            self.active_bot_bubble.set_text("_Cancelled._")
 
     def _reset_mic_btn(self, label: str = "Mic") -> None:
         self.mic_btn.setText(label)
@@ -1392,7 +1640,6 @@ class AgoraAssistantWindow(QWidget):
             self.whisper_worker.start()
             return
 
-        # Stop any active speech so the mic doesn't capture assistant output
         self.speech.interrupt()
 
         if pipewire_ready() and shutil.which("pw-record"):
@@ -1440,7 +1687,7 @@ class AgoraAssistantWindow(QWidget):
         combined = (cur + " " + text).strip() if cur else text
         self.input_box.setText(combined)
         self.input_box.setFocus()
-        if self.auto_send_chk.isChecked() and not (self.stream_worker and self.stream_worker.isRunning()):
+        if self.auto_send_chk.isChecked() and not self._is_busy():
             self._send_message()
 
     def _on_stt_err(self, msg: str) -> None:
@@ -1449,12 +1696,38 @@ class AgoraAssistantWindow(QWidget):
 
 
 def main() -> None:
+    minimized = "--minimized" in sys.argv
+    tray_or_toggle = "--tray-or-toggle" in sys.argv
+
+    # Single-instance check: never spawn duplicate tray icons.
+    if minimized:
+        if try_signal_existing_instance("noop"):
+            sys.exit(0)
+    elif try_signal_existing_instance("toggle"):
+        sys.exit(0)
+
     app = QApplication(sys.argv)
     app.setWindowIcon(make_tray_icon("#35a854"))
     app.setQuitOnLastWindowClosed(False)
 
     tray = QSystemTrayIcon(make_tray_icon("#e06c3a"), app)
     win = AgoraAssistantWindow(tray)
+
+    ipc = SingleInstanceServer()
+    if ipc.start():
+        def handle_cmd(cmd: str) -> None:
+            if cmd == "toggle":
+                win.toggle_visible()
+            elif cmd == "show":
+                win.show()
+                win.raise_()
+                win.activateWindow()
+            elif cmd == "hide":
+                win.hide()
+
+        ipc.command_received.connect(handle_cmd)
+
+    app.aboutToQuit.connect(ipc.stop)
     app.aboutToQuit.connect(win.speech.shutdown)
 
     menu = QMenu()
@@ -1473,17 +1746,12 @@ def main() -> None:
 
     def on_activated(reason) -> None:
         if reason in (QSystemTrayIcon.ActivationReason.Trigger, QSystemTrayIcon.ActivationReason.DoubleClick):
-            if win.isVisible():
-                win.hide()
-            else:
-                win.show()
-                win.raise_()
-                win.activateWindow()
+            win.toggle_visible()
 
     tray.activated.connect(on_activated)
     tray.show()
 
-    if "--minimized" not in sys.argv:
+    if not minimized and not tray_or_toggle:
         win.show()
     sys.exit(app.exec())
 
