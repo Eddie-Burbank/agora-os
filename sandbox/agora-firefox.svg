@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="bgGrad" gradientUnits="userSpaceOnUse" x1="4" y1="32" x2="60" y2="32">
+      <stop offset="0%" stop-color="#111d15"/>
+      <stop offset="50%" stop-color="#0d0d0f"/>
+      <stop offset="100%" stop-color="#1c1224"/>
+    </linearGradient>
+    <linearGradient id="edgeGrad" gradientUnits="userSpaceOnUse" x1="3" y1="32" x2="61" y2="32">
+      <stop offset="0%" stop-color="#4ade80"/>
+      <stop offset="100%" stop-color="#b47cd4"/>
+    </linearGradient>
+    <linearGradient id="globeGrad" gradientUnits="userSpaceOnUse" x1="16" y1="20" x2="48" y2="44">
+      <stop offset="0%" stop-color="#4ade80"/>
+      <stop offset="100%" stop-color="#b47cd4"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Round dark badge with green-to-purple border -->
+  <circle cx="32" cy="32" r="28.5" fill="url(#bgGrad)" stroke="url(#edgeGrad)" stroke-width="3.2"/>
+
+  <!-- Subtle dashed sandbox/cage ring -->
+  <circle cx="32" cy="32" r="22.8" fill="none" stroke="url(#edgeGrad)" stroke-width="1.2" stroke-dasharray="4 3" opacity="0.6"/>
+
+  <!-- Clean clearnet globe -->
+  <g fill="none" stroke="url(#globeGrad)" stroke-linecap="round">
+    <circle cx="32" cy="32" r="15" stroke-width="2.6"/>
+    <ellipse cx="32" cy="32" rx="7.2" ry="15" stroke-width="2.1"/>
+    <line x1="17" y1="32" x2="47" y2="32" stroke-width="2.1"/>
+    <path d="M19.4 24 Q32 27.2 44.6 24" stroke-width="1.8" opacity="0.9"/>
+    <path d="M19.4 40 Q32 36.8 44.6 40" stroke-width="1.8" opacity="0.9"/>
+  </g>
+</svg>

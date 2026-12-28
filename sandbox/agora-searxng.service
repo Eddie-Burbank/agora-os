@@ -1,0 +1,55 @@
+[Unit]
+Description=Agora OS Local Single-User SearXNG (inside agora-ns, Unix socket only)
+After=agora-cage.service agora-sweep-nics.service
+Requires=agora-cage.service
+ConditionPathExists=/etc/searxng/settings.yml
+
+[Service]
+Type=simple
+User=agora-searxng
+Group=agora
+UMask=0007
+RuntimeDirectory=agora-searxng
+RuntimeDirectoryMode=0750
+WorkingDirectory=/opt/agora/searxng/searxng-src
+Environment=SEARXNG_SETTINGS_PATH=/etc/searxng/settings.yml
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/agora/searxng/venv/bin/gunicorn \
+  --workers 1 \
+  --threads 4 \
+  --timeout 30 \
+  --bind unix:/run/agora-searxng/searxng.sock \
+  searx.webapp:app
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=15
+
+# Run inside agora-ns with isolated DNS (zero TCP ports bound)
+NetworkNamespacePath=/run/netns/agora-ns
+BindReadOnlyPaths=/etc/netns/agora-ns/resolv.conf:/etc/resolv.conf
+
+# Privilege & syscall hardening
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+
+# Filesystem sandboxing (no access to node keys, mail, sites, VPN, Wi-Fi, or LLM weights)
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ReadOnlyPaths=/opt/agora/searxng /etc/searxng
+InaccessiblePaths=-/var/lib/agora/node -/var/lib/agora/mail -/var/lib/agora/sites -/var/lib/agora/services -/var/lib/agora/vpn -/var/lib/agora/wifi -/var/lib/agora/onion -/var/lib/agora/llm -/run/agora -/run/agora-services -/run/agora-llm
+
+[Install]
+WantedBy=multi-user.target

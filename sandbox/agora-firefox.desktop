@@ -1,0 +1,10 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Clearnet Browser (Sandboxed)
+Comment=Launch hardened Firefox ESR inside agora-ns
+Exec=sudo /usr/local/bin/agora-connect firefox-esr --gui
+Icon=/usr/share/icons/hicolor/scalable/apps/agora-firefox.svg
+Terminal=false
+Categories=Network;WebBrowser;
+StartupWMClass=firefox-esr
