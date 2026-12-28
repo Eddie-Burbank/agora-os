@@ -1,6 +1,6 @@
 # Agora OS Complete User & Assistant Reference Guide (v0.03.3-prebeta)
 
-This guide covers every major feature, command, path, URL scheme, service, and workflow in Agora OS `v0.03.3-prebeta`, plus the Local Offline AI Assistant. It is written as the primary local lookup manual for both users and the assistant's FTS5 documentation index (`/opt/agora/docs/`).
+This guide covers every major feature, command, path, URL scheme, service, and workflow in Agora OS `v0.03.3-prebeta`, plus the Local Offline AI Assistant and Phase 5 Isolated Native Wine Runner. It is written as the primary local lookup manual for both users and the assistant's FTS5 documentation index (`/opt/agora/docs/`).
 
 ---
 
@@ -362,13 +362,13 @@ wpctl set-default <SOURCE_ID>
 ```bash
 python3 scripts/test_published_services.py
 ```
-- **Preparing a clean `.ova` golden image:** Run `scripts/agora-golden-wipe.sh` before exporting. It removes node keys, VPN/Wi-Fi credentials, `.onion` keys, Tor bundles, service data, Store apps/sandboxes, downloaded LLM/Whisper/Piper/Kokoro weights, GPU drop-ins, and RAG caches while leaving compiled CPU binaries, `/opt/agora/docs/`, and pinned keyrings intact.
+- **Preparing a clean `.ova` golden image:** Run `scripts/agora-golden-wipe.sh` before exporting. It removes node keys, VPN/Wi-Fi credentials, `.onion` keys, Tor bundles, service data, Store apps/sandboxes, Wine prefixes/packages (and unused `i386` arch), downloaded LLM/Whisper/Piper/Kokoro weights, GPU drop-ins, and RAG caches while leaving compiled CPU binaries, `agora-wine` launcher/GUI, `/opt/agora/docs/`, and pinned keyrings intact.
 
 ---
 
 ## 12. Repository Layout & Contribution Quick Map
 
-- `sandbox/` — isolation scripts, nftables configs, `agora-connect`, `agora-tor-session`, `agora-wifi`, `agora-vpn`, `agora-publish`, `agora-onion`, `agora-backup`, `agora-launch`, `agora-store-ctl`, `agora-llm-run`, `agora-llm-ctl`, `agora-llm-setup-gpu`, systemd units, Polkit policies.
+- `sandbox/` — isolation scripts, nftables configs, `agora-connect`, `agora-tor-session`, `agora-wifi`, `agora-vpn`, `agora-publish`, `agora-onion`, `agora-backup`, `agora-launch`, `agora-store-ctl`, `agora-llm-run`, `agora-llm-ctl`, `agora-llm-setup-gpu`, `agora-wine`, `agora-wine-entry`, `agora-wine-ctl`, `agora_wine_gui.py`, `agora-wine-gui`, `agora-wine.svg`, `agora-wine.desktop`, systemd units, Polkit policies.
 - `services/` — 10 zero-JS stdlib Published Services (`agora_paste.py` .. `agora_bookmarks.py`).
 - `store/` — `agora_store.py`, `catalog.json` (150 apps + 11 services), `agora-store.svg`.
 - `daemon/`, `indexer/`, `mail/`, `chat/`, `sites/` — core P2P engine, FTS5 search, mail, chat, declarative site engine.
@@ -376,3 +376,68 @@ python3 scripts/test_published_services.py
 - `assistant/` — `agora_tray.py`, `agora_docs_rag.py`, `agora_web_search.py`, `kokoro_worker.py`, `agora-assistant`, `agora-assistant.desktop`, `agora-assistant.svg`.
 - `docs/` — `README.md`, `CONTRIBUTING.md`, `THREAT_MODEL.md`, `ASSISTANT_GUIDE.md` (installed to `/opt/agora/docs/`).
 - `scripts/` — `build-agora-llm.sh`, `agora-golden-wipe.sh`, `test_published_services.py`.
+
+---
+
+## 13. Isolated Native Wine Runner (`agora-wine` & `agora-wine-gui`)
+
+Agora OS includes an offline, `bubblewrap`-isolated Wine runner (`agora-wine`) and a wide dark-mode PyQt6 launcher (`agora-wine-gui`, also available in Cinnamon and Nemo **Open With → Agora Wine (Offline Sandbox)**) for running legacy Windows `.exe` / `.msi` apps. Wine itself installs on demand so the base `.ova` stays lean.
+
+### Installing & Managing Wine On Demand
+```bash
+# Check installed runtime status (JSON)
+/usr/local/sbin/agora-wine-ctl status
+
+# 64-bit only (lean amd64; no i386 multiarch)
+pkexec /usr/local/sbin/agora-wine-ctl install-64
+
+# 32-bit only (enables i386 multiarch; no wine64)
+pkexec /usr/local/sbin/agora-wine-ctl install-32-only
+
+# Both 64-bit and 32-bit (recommended for mixed/legacy Windows installers)
+pkexec /usr/local/sbin/agora-wine-ctl install-both
+
+# Remove all Wine packages (keeps ~/.agora-wine-prefixes/)
+pkexec /usr/local/sbin/agora-wine-ctl remove
+```
+*(In the GUI top strip, **Install 64-bit Only**, **Install 32-bit Only**, **Install Both (64 + 32-bit)**, and **Remove Wine** invoke the same Polkit actions. `install-32` remains as a deprecated CLI alias for `install-both`.)*
+
+### Key Behavior, Flags & Examples
+- **Offline by default:** `--unshare-net` is always enabled; never launch Wine via `sudo` or `agora-connect`.
+- **Disposable mode (default):** Ephemeral RAM-capped `tmpfs` (`min(2 GiB, max(512 MiB, ~40% MemAvailable))`) wiped automatically on exit.
+- **Persistent named prefixes:** Stored at `~/.agora-wine-prefixes/<name>` (regex `^[a-z0-9][a-z0-9_-]{0,31}$`, locked to `.agora-wine-arch` and `fcntl.flock`).
+- **Safe staging:** Only the selected `.exe`/`.msi` (or `--dir-ro` parent folder) is bound read-only at `/in` (`D:\`). Add `--share-out <dir>` for an explicit writable exchange folder at `/out` (`E:\`). `dosdevices/z:` is stripped on every run.
+- **Opt-in hardware access:** `--audio` (PipeWire/Pulse) and `--gpu` (`/dev/dri`) are off by default. Use `--no-x11` for CLI apps to unmount host X11 and enable `--unshare-ipc`.
+
+```bash
+# Open the PyQt6 launcher GUI (optional .exe pre-populates without auto-running)
+agora-wine-gui
+agora-wine-gui ~/Downloads/app.exe
+
+# Preview exact bubblewrap argv without executing or modifying disk
+agora-wine --dry-run --no-x11 --builtin cmd
+
+# Run a portable folder with explicit writable output dir & opt-in audio
+agora-wine --dir-ro --share-out ~/wine-out --audio ~/Downloads/mytool/mytool.exe
+
+# Create, inspect, use, and purge a persistent prefix
+agora-wine --init-prefix legacy-app --arch win64
+agora-wine --prefix legacy-app --builtin winecfg
+agora-wine --list
+agora-wine --purge legacy-app
+```
+
+### Caveats & Troubleshooting
+- **`wine: failed to open L"C:\\windows\\syswow64\\rundll32.exe": c0000135`:** Common on lean `wine64`-only installs (`install-64`) when `wineboot` tries to initialize the 32-bit subsystem without `wine32:i386`. Usually harmless for 64-bit apps; install **Both (64 + 32-bit)** (`install-both`) if you need legacy 32-bit installers or apps.
+- **X11 `:0` shared socket:** GUI apps share the host Cinnamon X11 socket unless `--no-x11` is used (see `THREAT_MODEL.md` Section 4.3).
+- **Low-RAM laptops (~6 GB):** Pass `--scratch-disk` for large installers that exceed the RAM `tmpfs` cap, or adjust with `--tmpfs-size <MiB>` (`256–8192`).
+- **Mono/Gecko disabled:** `WINEDLLOVERRIDES="mscoree,mshtml,winemenubuilder.exe="` suppresses download prompts and Linux desktop menu entries.
+- **Golden wipe:** `scripts/agora-golden-wipe.sh` scrubs `~/.agora-wine-prefixes`, `~/.cache/agora-wine/ephemeral`, and on-demand Wine packages (plus unused `i386` arch) while keeping the launcher, GUI, `.desktop`, and Polkit files.
+
+### Key Installed Paths
+- `/usr/local/bin/agora-wine` (`sandbox/agora-wine`) — zero-shell `bubblewrap` launcher
+- `/usr/local/libexec/agora-wine-entry` (`sandbox/agora-wine-entry`) — in-sandbox entrypoint
+- `/usr/local/sbin/agora-wine-ctl` (`sandbox/agora-wine-ctl`) — Polkit runtime manager
+- `/opt/agora/sandbox/agora_wine_gui.py` & `/usr/local/bin/agora-wine-gui` — PyQt6 launcher GUI
+- `/opt/agora/sandbox/agora-wine.svg` & `/usr/local/share/applications/agora-wine.desktop` — icon & Nemo/Cinnamon entry
+- `/usr/share/polkit-1/actions/org.agora.wine.policy` — Polkit action (`auth_admin_keep`)

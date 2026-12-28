@@ -1,7 +1,7 @@
 # Agora OS — Threat Model & Security Audit Guide (`v0.03.3-prebeta`)
 
 > **Status:** Pre-Beta (`v0.03.3-prebeta`) — **AVAILABLE NOW FOR TESTING / NOT YET INDEPENDENTLY AUDITED.**
-> This document defines Agora OS's security goals, privilege and trust boundaries, enforced mitigations across all `v0.03.3` subsystems (5-layer network cage, `agora-vpn`, GPG-verified caged Tor Browser, the air-gapped Service Publisher, **10 custom zero-TCP Published Services**, Tor v3 `.onion` mirroring, encrypted identity backups, and the **150-app `Agora-Store`** `bubblewrap` sandboxing stack), explicit non-goals, and concrete attack surfaces where we invite security researchers and auditors to try to break the system.
+> This document defines Agora OS's security goals, privilege and trust boundaries, enforced mitigations across all `v0.03.3` subsystems (5-layer network cage, `agora-vpn`, GPG-verified caged Tor Browser, the air-gapped Service Publisher, **10 custom zero-TCP Published Services**, Tor v3 `.onion` mirroring, encrypted identity backups, the **150-app `Agora-Store`** `bubblewrap` sandboxing stack, and the Phase 5 **Isolated Native Wine Runner**), explicit non-goals, and concrete attack surfaces where we invite security researchers and auditors to try to break the system.
 
 ## 1. Security Philosophy & Design Goals
 
@@ -28,6 +28,7 @@ Agora OS is built around three core threat assumptions:
 | Site SQLite Databases | `/var/lib/agora/sites/*.db` | `agora-net:agora` (`0750` dir) | **Medium–High** — Private `owner_or_author` orders & mod logs | 
 | Published Service Registry | `/var/lib/agora/services/services.json` | `agora-net:agora` (`2770` dir / `0660` file) | **Medium** — Controls which `/run/agora-services/*.sock` apps are exposed | 
 | Per-App Sandbox Profiles | `~/.agora-sandboxes/<app-id>` | `agora:agora` (`0700`) | **Medium–High** — Isolated app data (e.g., KeePassXC vaults, qBittorrent state) | 
+| Persistent Wine Prefixes | `~/.agora-wine-prefixes/<name>` | `agora:agora` (`0700`) | **Medium–High** — Isolated Windows app state & registry hives | 
 | Pinned Tor Signing Keyring | `/usr/share/keyrings/tor-browser-developers.gpg` | `root:root` (`0644`) | **High** — Root of trust for on-demand Tor Browser downloads | 
 | Host `/home` Files | `/home/<user>` (excluding `~/Agora`) | `agora:agora` | **High** — Completely invisible to `agora-daemon` & `bwrap` sandboxes | 
 | Live Physical MAC Address | Wireless hardware | Kernel | **Medium** — Mitigated via random MAC default | 
@@ -179,13 +180,25 @@ All 10 custom Agora services (`agora-paste`, `agora-drop`, `agora-board`, `agora
 
 * **`agora-wifi` & `agora-vpn`:** `python3 -I`, `shell=False`, narrow sudoers, `stdin`-only PSKs, random MAC default, WireGuard `nftables` kill switch, and `/etc/dhcpcd.exit-hook` DNS-leak protection.
 
+### 3.9 Isolated Native Wine Runner (`agora-wine`, `agora-wine-entry`, `agora-wine-ctl`, `agora_wine_gui.py`)
+
+* **On-Demand Polkit Installation (`org.agora.wine.policy`):** Wine is not baked into the base `.ova`. Privileged install/removal runs via `pkexec /usr/local/sbin/agora-wine-ctl {install-64|install-32-only|install-both|remove}` (with `install-32` retained as a deprecated alias for `install-both`), enforcing hardcoded package allowlists, `--no-install-recommends`, and direct `ip netns exec agora-ns` execution via `/usr/sbin/ip` or `/usr/bin/ip` without nested `sudo` or changes to `inet agora_root_cage`.
+
+* **Offline-Only `bubblewrap` Containment:** `agora-wine` refuses `uid/euid 0`, hard-codes `--unshare-net`, `--unshare-pid`, `--unshare-uts`, `--unshare-cgroup-try`, `--die-with-parent`, `--new-session`, and `--clearenv`, blanks `DBUS_SESSION_BUS_ADDRESS`, and leaves `/home/agora`, `~/Agora`, `/var/lib/agora/node/secret.key`, `/run/agora/*.sock`, `/run/agora-services/`, and `/run/agora-llm/` unmounted. Installed `wine64` / `wine32:i386` runtimes are checked via `/usr/bin/dpkg-query`.
+
+* **Offline Prefix Defaults & Drive Isolation:** `WINEDLLOVERRIDES="mscoree,mshtml,winemenubuilder.exe="` suppresses Mono/Gecko download prompts and Linux desktop menu creation. `agora-wine-entry` strips `dosdevices/z:` on every run, staging only the requested `.exe`/`.msi` (or `--dir-ro` subfolder) at `D:\` (`/in`) and optional `--share-out` at `E:\` (`/out`). Forbidden-path rules reject system roots, `/home/agora`, `~/Agora`, and sensitive dotfiles.
+
+* **RAM Caps, Prefix Hygiene & Opt-In Devices:** Disposable mode uses a RAM-capped `--size` `tmpfs` (default `min(2 GiB, max(512 MiB, ~40% MemAvailable))`) or `--scratch-disk` deleted on exit. Persistent prefixes (`~/.agora-wine-prefixes/<name>`) enforce `^[a-z0-9][a-z0-9_-]{0,31}$`, symlink/ownership/mode checks, `.agora-wine-arch` locking, and non-blocking `fcntl.flock` locks. `--audio` (PipeWire `pipewire-0` and PulseAudio `pulse/native`, excluding `pipewire-0-manager`) and `--gpu` (`/dev/dri`) are opt-in; `--no-x11` drops X11 and enables `--unshare-ipc`.
+
+* **Launcher GUI Safety (`agora_wine_gui.py`, `agora-wine.desktop`):** Opening a `.exe`/`.msi` via Nemo/Cinnamon pre-populates the path without auto-executing. Subprocesses run via `QProcess` argument arrays (`shell=False`), root execution is refused, and dry-run/Wine logs render strictly as plain text (`appendPlainText`, no HTML).
+
 ## 4. Explicit Non-Goals & Known Limitations (`v0.03.3-prebeta`)
 
 1. **Agoranet (`iroh` QUIC) Is Not an Anonymity Network:** Direct QUIC peers may see your exit IP unless using `agora-vpn` (WireGuard) or Tor v3 `.onion` mirroring (`agora-onion`) / `agora-connect tor`.
 
 2. **Untrusted Remote Web Apps in `agora://service/`:** Raw HTTP responses stream straight into an isolated `127.0.0.1:<port>` Chromium origin without `[SITE]` CSP injection. `AgoraWebPage` blocks external `http`/`https` navigation and `inet agora_root_cage` blocks clearnet egress, but arbitrary JS still runs inside that renderer origin (subject to Chromium's sandbox).
 
-3. **X11 Shared Display Socket Inside `bubblewrap`:** Because Debian 13 Cinnamon runs on X11 (`:0`), GUI apps launched via `agora-launch` bind `/tmp/.X11-unix/X0` (and omit `--unshare-ipc` to avoid MIT-SHM hangs). Under X11, a malicious GUI app inside `bwrap` could theoretically sniff or inject keystrokes into other X11 windows even though its filesystem and network are isolated. Full GUI isolation awaits Wayland or optional nested `Xephyr` support.
+3. **X11 Shared Display Socket Inside `bubblewrap`:** Because Debian 13 Cinnamon runs on X11 (`:0`), GUI apps launched via `agora-launch` bind `/tmp/.X11-unix/X0` (and omit `--unshare-ipc` to avoid MIT-SHM hangs). Under X11, a malicious GUI app inside `bwrap` could theoretically sniff or inject keystrokes into other X11 windows even though its filesystem and network are isolated. Full GUI isolation awaits Wayland or optional nested `Xephyr` support. The same X11 `:0` limitation applies to GUI Windows apps launched with `agora-wine` (unless `--no-x11` is passed, which also enables `--unshare-ipc`). `xserver-xephyr` is already installed on the base image for a future optional `--nested-x11` hardening pass, while a full Wayland migration is deferred to a later major release. Note that opting into `--audio` exposes the PipeWire/Pulse sockets (potentially including default microphone inputs if unmuted), and opting into `--gpu` exposes the `/dev/dri` kernel ioctl surface.
 
 4. **Shared `agora-net` User Across Built-In Python Services:** The 10 built-in Agora services run as `agora-net` under `ProtectSystem=strict` + scoped `ReadWritePaths` so they can bind `/run/agora-services/*.sock` and read their own `/var/lib/agora/<svc>` folders. While `ProtectSystem=strict` blocks writes outside each unit's `ReadWritePaths`, read-only filesystem isolation between co-located `agora-net` services (e.g., migrating them to per-service `DynamicUser=yes` or `InaccessiblePaths=/var/lib/agora/node/secret.key`) is a planned hardening step for future releases.
 
@@ -236,6 +249,14 @@ All 10 custom Agora services (`agora-paste`, `agora-drop`, `agora-board`, `agora
 6. **`agora-wifi`, `media_bridge.py`, `agora_sites.py` & `agora_daemon.py` Audit:**
 
    * Test `wpa_supplicant` injection, `_resolve_site_asset_path()` traversal, cross-site Ed25519 replay, stock races, polyglot images, and `agora/1` JSON fuzzing.
+
+7. **Isolated Native Wine Runner Audit (`agora-wine`, `agora-wine-entry`, `agora-wine-ctl`, `agora_wine_gui.py`):**
+
+   * Test symlink/TOCTOU races on `--prefix`, `--dir-ro`, `--share-out`, and `XAUTHORITY` handling, and verify `Z:` removal persists after `wineboot -u` or installer runs.
+
+   * Audit `agora-wine-ctl` package allowlists, `i386` multiarch toggling (`install-32-only` vs. `install-both`), and `ip netns exec agora-ns` checks under `pkexec`, plus `/usr/bin/wine` dispatch when only `wine32:i386` is installed.
+
+   * Verify `wineserver` cleanup on `SIGTERM`/`SIGKILL` and confirm `agora_wine_gui.py` plain-text log handling and `shlex.split` -> `QProcess` argument handling cannot inject commands or HTML.
 
 ## 6. Reporting Vulnerabilities
 
