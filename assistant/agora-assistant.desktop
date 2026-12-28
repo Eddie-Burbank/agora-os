@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=Agora AI Assistant
+Comment=Offline local LLM, Whisper STT & Piper TTS tray assistant
+Exec=/usr/local/bin/agora-assistant --minimized
+Icon=/opt/agora/assistant/agora-assistant.svg
+Terminal=false
+Type=Application
+Categories=Utility;
