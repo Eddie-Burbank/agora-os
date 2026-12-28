@@ -1,0 +1,789 @@
+#!/usr/bin/python3 -I
+"""
+agora-wine — Hardened offline bubblewrap launcher for isolated Wine execution.
+
+Examples:
+  agora-wine --dry-run --builtin cmd
+  agora-wine ./setup.exe
+  agora-wine --dir-ro --share-out ~/wine-out ./app/MyTool.exe
+  agora-wine --prefix notepad-test --init-prefix notepad-test
+  agora-wine --prefix notepad-test --audio --builtin notepad
+  agora-wine --list
+  agora-wine --purge notepad-test
+"""
+
+from __future__ import annotations
+
+import argparse
+import fcntl
+import os
+import pwd
+import re
+import shlex
+import shutil
+import signal
+import stat
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+BWRAP_BIN = "/usr/bin/bwrap"
+WINE_BIN = "/usr/bin/wine"
+WINEBOOT_BIN = "/usr/bin/wineboot"
+WINESERVER_BIN = "/usr/bin/wineserver"
+ENTRY_BIN = "/usr/local/libexec/agora-wine-entry"
+PYTHON_BIN = "/usr/bin/python3"
+DPKG_QUERY_BIN = "/usr/bin/dpkg-query"
+WINE_CTL_BIN = "/usr/local/sbin/agora-wine-ctl"
+
+PREFIX_ROOT_NAME = ".agora-wine-prefixes"
+LOCKS_DIR_NAME = ".locks"
+CACHE_EPHEMERAL_REL = Path(".cache") / "agora-wine" / "ephemeral"
+
+PREFIX_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
+X11_DISPLAY_RE = re.compile(r"^:(\d+)(?:\.\d+)?$")
+BUILTINS = ("winecfg", "notepad", "regedit", "cmd", "explorer", "taskmgr", "control")
+WINEDLLOVERRIDES_DEFAULT = "mscoree,mshtml,winemenubuilder.exe="
+
+
+def die(msg: str, code: int = 1) -> None:
+    print(f"agora-wine: {msg}", file=sys.stderr)
+    sys.exit(code)
+
+
+def warn(msg: str) -> None:
+    print(f"agora-wine: warning: {msg}", file=sys.stderr)
+
+
+def check_root_owned_exec(path: str, label: str, required: bool = True) -> bool:
+    p = Path(path)
+    if not p.exists():
+        if required:
+            die(f"{label} not found at {path}")
+        return False
+    try:
+        resolved = p.resolve(strict=True)
+        st = resolved.lstat()
+    except OSError as exc:
+        if required:
+            die(f"cannot stat {label} ({path}): {exc}")
+        return False
+    if not stat.S_ISREG(st.st_mode):
+        if required:
+            die(f"{label} is not a regular file: {resolved}")
+        return False
+    if st.st_uid != 0 or (st.st_mode & (stat.S_IWGRP | stat.S_IWOTH)):
+        if required:
+            die(f"refusing untrusted {label} (ownership/mode): {resolved}")
+        return False
+    if not os.access(path, os.X_OK):
+        if required:
+            die(f"{label} is not executable: {path}")
+        return False
+    return True
+
+
+def is_within(path: Path, root: Path) -> bool:
+    try:
+        path.relative_to(root)
+        return True
+    except ValueError:
+        return False
+
+
+def forbidden_roots(host_home: Path) -> list[Path]:
+    return [
+        Path("/var/lib/agora"),
+        Path("/run/agora"),
+        Path("/run/agora-services"),
+        Path("/run/agora-llm"),
+        Path("/opt/agora"),
+        Path("/etc"),
+        Path("/proc"),
+        Path("/sys"),
+        Path("/dev"),
+        Path("/boot"),
+        Path("/root"),
+        host_home / "Agora",
+        host_home / ".ssh",
+        host_home / ".gnupg",
+        host_home / ".config",
+        host_home / ".local",
+        host_home / ".mozilla",
+        host_home / ".librewolf",
+        host_home / ".agora-sandboxes",
+        host_home / ".agora-wine-prefixes",
+        host_home / ".agora-firefox",
+    ]
+
+
+def assert_not_forbidden(path: Path, host_home: Path, label: str, strict_dirs: bool = False) -> None:
+    if strict_dirs:
+        exact_blocked = {
+            Path("/"),
+            Path("/home"),
+            Path("/tmp"),
+            Path("/var"),
+            Path("/run"),
+            Path("/media"),
+            Path("/usr"),
+            Path("/bin"),
+            Path("/sbin"),
+            Path("/lib"),
+            Path("/lib64"),
+            Path("/lib32"),
+            host_home,
+            host_home / "Downloads",
+            host_home / ".cache",
+        }
+        if path in exact_blocked:
+            die(f"refusing overly broad {label} path: {path} (use a dedicated subfolder)")
+        if is_within(host_home, path):
+            die(f"refusing {label} path containing home directory: {path}")
+
+    for root in forbidden_roots(host_home):
+        if is_within(path, root):
+            die(f"refusing {label} inside protected path ({root}): {path}")
+
+
+def get_prefix_root(host_home: Path, create: bool) -> Path:
+    root = host_home / PREFIX_ROOT_NAME
+    if root.exists() or root.is_symlink():
+        st = root.lstat()
+        if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+            die(f"prefix root is not a real directory: {root}")
+        if st.st_uid != os.getuid():
+            die(f"prefix root not owned by current user: {root}")
+        if st.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+            die(f"prefix root has unsafe permissions (group/world writable): {root}")
+    elif create:
+        root.mkdir(mode=0o700, parents=False, exist_ok=False)
+    return root
+
+
+def acquire_prefix_lock(prefix_root: Path, name: str) -> int:
+    locks_dir = prefix_root / LOCKS_DIR_NAME
+    if locks_dir.exists() or locks_dir.is_symlink():
+        st = locks_dir.lstat()
+        if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+            die(f"locks directory is not a real directory: {locks_dir}")
+        if st.st_uid != os.getuid():
+            die(f"locks directory not owned by current user: {locks_dir}")
+    else:
+        locks_dir.mkdir(mode=0o700, parents=False, exist_ok=False)
+
+    lock_path = locks_dir / f"{name}.lock"
+    flags = os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW
+    try:
+        fd = os.open(lock_path, flags, 0o600)
+    except OSError as exc:
+        die(f"failed to open lockfile {lock_path}: {exc}")
+
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(fd)
+        die(f"prefix '{name}' is currently in use by another agora-wine instance")
+    return fd
+
+
+def validate_prefix_dir(prefix_root: Path, name: str, create: bool) -> Path:
+    if not PREFIX_NAME_RE.fullmatch(name):
+        die(f"invalid prefix name {name!r} (must match ^[a-z0-9][a-z0-9_-]{{0,31}}$)")
+    pdir = prefix_root / name
+    if pdir.exists() or pdir.is_symlink():
+        st = pdir.lstat()
+        if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+            die(f"refusing non-directory or symlink prefix: {pdir}")
+        if st.st_uid != os.getuid():
+            die(f"prefix directory not owned by current user: {pdir}")
+        if st.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+            die(f"prefix directory is group/world writable: {pdir}")
+    elif create:
+        pdir.mkdir(mode=0o700, parents=False, exist_ok=False)
+    return pdir
+
+
+def dir_size_bytes(root: Path) -> int:
+    total = 0
+    stack = [root]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    try:
+                        if entry.is_symlink():
+                            continue
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(Path(entry.path))
+                        elif entry.is_file(follow_symlinks=False):
+                            total += entry.stat(follow_symlinks=False).st_size
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    return total
+
+
+def format_size(num: int) -> str:
+    mib = num / (1024 * 1024)
+    if mib >= 1024:
+        return f"{mib / 1024:.2f} GiB"
+    return f"{mib:.1f} MiB"
+
+
+def cmd_list(host_home: Path) -> None:
+    root = get_prefix_root(host_home, create=False)
+    if not root.exists():
+        print("No persistent Wine prefixes found.")
+        return
+    entries = []
+    for item in sorted(root.iterdir()):
+        if item.name == LOCKS_DIR_NAME or not PREFIX_NAME_RE.fullmatch(item.name):
+            continue
+        st = item.lstat()
+        if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+            entries.append((item.name, "invalid", "-"))
+            continue
+        arch_file = item / ".agora-wine-arch"
+        arch = "uninitialized"
+        if arch_file.is_file() and not arch_file.is_symlink():
+            val = arch_file.read_text(encoding="utf-8").strip()
+            if val in ("win64", "win32"):
+                arch = val
+        elif (item / ".wine" / "system.reg").is_file():
+            arch = "unknown"
+        entries.append((item.name, arch, format_size(dir_size_bytes(item))))
+    if not entries:
+        print("No persistent Wine prefixes found.")
+        return
+    print(f"{'PREFIX':<34} {'ARCH':<14} {'SIZE'}")
+    for name, arch, size in entries:
+        print(f"{name:<34} {arch:<14} {size}")
+
+
+def cmd_purge(host_home: Path, name: str) -> None:
+    if not PREFIX_NAME_RE.fullmatch(name):
+        die(f"invalid prefix name: {name!r}")
+    root = get_prefix_root(host_home, create=False)
+    if not root.exists():
+        die(f"prefix '{name}' does not exist")
+    lock_fd = acquire_prefix_lock(root, name)
+    try:
+        pdir = root / name
+        if not pdir.exists() and not pdir.is_symlink():
+            die(f"prefix '{name}' does not exist")
+        st = pdir.lstat()
+        if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+            die(f"refusing to purge non-directory/symlink: {pdir}")
+        if st.st_uid != os.getuid():
+            die(f"refusing to purge prefix not owned by current user: {pdir}")
+        shutil.rmtree(pdir)
+        print(f"Purged persistent Wine prefix '{name}'.")
+    finally:
+        fcntl.flock(lock_fd, fcntl.LOCK_UN)
+        os.close(lock_fd)
+
+
+def compute_tmpfs_bytes(override_mb: int | None) -> int:
+    if override_mb is not None:
+        if not (256 <= override_mb <= 8192):
+            die("--tmpfs-size must be between 256 and 8192 MiB")
+        return override_mb * 1024 * 1024
+    avail_kib = 0
+    try:
+        for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
+            if line.startswith("MemAvailable:"):
+                avail_kib = int(line.split()[1])
+                break
+    except Exception:
+        avail_kib = 0
+    if avail_kib <= 0:
+        return 1024 * 1024 * 1024
+    cap = int(avail_kib * 1024 * 0.40)
+    cap = max(512 * 1024 * 1024, min(2 * 1024 * 1024 * 1024, cap))
+    return (cap // (1024 * 1024)) * (1024 * 1024)
+
+
+def add_usr_merge_mounts(argv: list[str]) -> None:
+    argv += ["--ro-bind", "/usr", "/usr"]
+    for path in ("/bin", "/sbin", "/lib", "/lib64", "/lib32"):
+        if os.path.islink(path):
+            argv += ["--symlink", os.readlink(path), path]
+        elif os.path.isdir(path):
+            argv += ["--ro-bind", path, path]
+
+
+def validate_host_input_exe(raw_path: str, host_home: Path, dir_ro: bool) -> tuple[str, Path, Path, str, str]:
+    """Return (mode, bind_src, bind_dst_root, target_rel, subdir_rel)."""
+    p = Path(raw_path)
+    if not p.exists():
+        die(f"target file not found: {raw_path}")
+    resolved = p.resolve(strict=True)
+    st = resolved.lstat()
+    if not stat.S_ISREG(st.st_mode):
+        die(f"target is not a regular file: {resolved}")
+    if not os.access(resolved, os.R_OK):
+        die(f"target file is not readable: {resolved}")
+    assert_not_forbidden(resolved, host_home, "input file", strict_dirs=False)
+
+    ext = resolved.suffix.lower()
+    if ext == ".exe":
+        mode = "run"
+    elif ext == ".msi":
+        mode = "msi"
+    else:
+        die(f"unsupported file extension '{ext}' (supported: .exe, .msi)")
+
+    name = resolved.name
+    if any(ch in name for ch in ("\x00", "\r", "\n", "\\", "/")):
+        die(f"unsupported character in filename: {name!r}")
+
+    if dir_ro:
+        parent = resolved.parent
+        assert_not_forbidden(parent, host_home, "--dir-ro directory", strict_dirs=True)
+        return mode, parent, Path("/in"), name, "."
+
+    return mode, resolved, Path("/in") / name, name, "."
+
+
+def validate_share_out(raw_dir: str, host_home: Path) -> Path:
+    p = Path(raw_dir).expanduser()
+    if not p.exists() and not p.is_symlink():
+        die(f"--share-out directory does not exist: {raw_dir}")
+    st = p.lstat()
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+        die(f"--share-out must be a real directory (not a symlink): {raw_dir}")
+    if st.st_uid != os.getuid():
+        die(f"--share-out directory must be owned by current user: {raw_dir}")
+    resolved = p.resolve(strict=True)
+    assert_not_forbidden(resolved, host_home, "--share-out directory", strict_dirs=True)
+    return resolved
+
+
+def installed_wine_arches() -> tuple[bool, bool]:
+    def _is_installed(pkg: str) -> bool:
+        if not Path(DPKG_QUERY_BIN).is_file():
+            return False
+        res = subprocess.run(
+            [DPKG_QUERY_BIN, "-W", "-f=${db:Status-Status}\n", pkg],
+            capture_output=True,
+            text=True,
+            shell=False,
+            check=False,
+        )
+        return res.returncode == 0 and res.stdout.strip() == "installed"
+
+    return _is_installed("wine64"), _is_installed("wine32:i386")
+
+
+def check_wine_installed(dry_run: bool, arch: str, has_64: bool, has_32: bool) -> None:
+    missing = [
+        lbl for path, lbl in (
+            (WINE_BIN, WINE_BIN),
+            (WINEBOOT_BIN, WINEBOOT_BIN),
+            (WINESERVER_BIN, WINESERVER_BIN),
+        )
+        if not check_root_owned_exec(path, lbl, required=False)
+    ]
+    if missing or (not has_64 and not has_32):
+        hint = (
+            f"Wine is not installed yet. Install on demand via agora-wine-gui or:\n"
+            f"  /usr/bin/pkexec {WINE_CTL_BIN} install-64       # 64-bit only (lean amd64)\n"
+            f"  /usr/bin/pkexec {WINE_CTL_BIN} install-32-only  # 32-bit only (i386 multiarch)\n"
+            f"  /usr/bin/pkexec {WINE_CTL_BIN} install-both     # both 64-bit and 32-bit"
+        )
+        if dry_run:
+            warn(hint)
+        else:
+            die(hint)
+        return
+
+    if arch == "win64" and not has_64:
+        msg = (
+            "64-bit Wine (wine64) is not installed (only 32-bit is present). "
+            f"Use --arch win32 or install both via: /usr/bin/pkexec {WINE_CTL_BIN} install-both"
+        )
+        if dry_run:
+            warn(msg)
+        else:
+            die(msg)
+    elif arch == "win32" and not has_32:
+        msg = (
+            "32-bit Wine (wine32:i386) is not installed (only 64-bit is present). "
+            f"Use --arch win64 or install both via: /usr/bin/pkexec {WINE_CTL_BIN} install-both"
+        )
+        if dry_run:
+            warn(msg)
+        else:
+            die(msg)
+
+def parse_cli() -> tuple[argparse.Namespace, list[str]]:
+    raw = sys.argv[1:]
+    if "--" in raw:
+        idx = raw.index("--")
+        ours, extra = raw[:idx], raw[idx + 1 :]
+    else:
+        ours, extra = raw, []
+
+    parser = argparse.ArgumentParser(
+        prog="agora-wine",
+        description="Run Windows .exe/.msi files offline inside an isolated bubblewrap + Wine sandbox.",
+    )
+    parser.add_argument("--dry-run", action="store_true", help="Print the bwrap argv without running or modifying disk.")
+    parser.add_argument("--prefix", metavar="NAME", help="Use persistent named prefix under ~/.agora-wine-prefixes/<NAME>.")
+    parser.add_argument("--init-prefix", metavar="NAME", help="Initialize a named persistent prefix and exit.")
+    parser.add_argument("--list", action="store_true", help="List persistent Wine prefixes and exit.")
+    parser.add_argument("--purge", metavar="NAME", help="Delete a named persistent Wine prefix and exit.")
+    parser.add_argument("--arch", choices=("win64", "win32"), default=None, help="Wine prefix arch (default: win64).")
+    parser.add_argument("--dir-ro", action="store_true", help="Bind the executable's parent directory read-only at /in (D:\\).")
+    parser.add_argument("--share-out", metavar="DIR", help="Bind DIR read-write at /out (E:\\) for explicit file exchange.")
+    parser.add_argument("--audio", action="store_true", help="Opt-in: bind PipeWire/PulseAudio sockets.")
+    parser.add_argument("--gpu", action="store_true", help="Opt-in: bind /dev/dri for hardware acceleration.")
+    parser.add_argument("--no-x11", action="store_true", help="Disable X11 display socket and enable --unshare-ipc.")
+    parser.add_argument("--debug", action="store_true", help="Enable Wine error/fixme logging (WINEDEBUG=err+all,fixme+all).")
+    parser.add_argument("--scratch-disk", action="store_true", help="Disposable mode: back /home/wine with a temp disk dir instead of tmpfs.")
+    parser.add_argument("--tmpfs-size", type=int, metavar="MIB", help="Disposable mode tmpfs size cap in MiB (256-8192).")
+    parser.add_argument("--builtin", choices=BUILTINS, help="Run a built-in Wine utility instead of an .exe/.msi.")
+    parser.add_argument("target", nargs="?", help="Path to Windows .exe or .msi file.")
+    return parser.parse_args(ours), extra
+
+
+def build_bwrap_argv(
+    *,
+    uid: int,
+    host_home: Path,
+    mode: str,
+    target_rel: str,
+    subdir_rel: str,
+    in_src: Path | None,
+    in_dst: Path | None,
+    dir_ro: bool,
+    share_out: Path | None,
+    prefix_dir: Path | None,
+    scratch_dir: Path | None,
+    tmpfs_bytes: int | None,
+    arch: str,
+    audio: bool,
+    gpu: bool,
+    no_x11: bool,
+    debug: bool,
+    dry_run: bool,
+    extra: list[str],
+) -> list[str]:
+    runtime_dir = f"/run/user/{uid}"
+    sandbox_home = "/home/wine"
+    wineprefix = f"{sandbox_home}/.wine"
+
+    argv: list[str] = [
+        BWRAP_BIN,
+        "--die-with-parent",
+        "--new-session",
+        "--unshare-net",
+        "--unshare-pid",
+        "--unshare-uts",
+        "--unshare-cgroup-try",
+        "--clearenv",
+    ]
+
+    if no_x11:
+        argv += ["--unshare-ipc"]
+
+    add_usr_merge_mounts(argv)
+    argv += [
+        "--ro-bind", "/etc", "/etc",
+        "--proc", "/proc",
+        "--dev", "/dev",
+        "--tmpfs", "/tmp",
+        "--tmpfs", "/run",
+        "--perms", "0700",
+        "--dir", runtime_dir,
+    ]
+
+    # Isolated /home/wine (persistent prefix, scratch-disk ephemeral, or capped tmpfs)
+    if prefix_dir is not None:
+        argv += ["--bind", str(prefix_dir), sandbox_home]
+    elif scratch_dir is not None:
+        argv += ["--bind", str(scratch_dir), sandbox_home]
+    else:
+        assert tmpfs_bytes is not None
+        argv += ["--size", str(tmpfs_bytes), "--tmpfs", sandbox_home]
+
+    argv += ["--chdir", sandbox_home]
+
+    # Explicit read-only input staging (/in -> D:\)
+    if in_src is not None and in_dst is not None:
+        if dir_ro:
+            argv += ["--ro-bind", str(in_src), "/in"]
+        else:
+            argv += ["--dir", "/in", "--ro-bind", str(in_src), str(in_dst)]
+
+    # Explicit read-write exchange dir (/out -> E:\)
+    if share_out is not None:
+        argv += ["--bind", str(share_out), "/out"]
+
+    env_vars: dict[str, str] = {
+        "HOME": sandbox_home,
+        "USER": "wine",
+        "LOGNAME": "wine",
+        "PATH": "/usr/local/bin:/usr/bin:/bin",
+        "LANG": "C.UTF-8",
+        "TMPDIR": "/tmp",
+        "XDG_RUNTIME_DIR": runtime_dir,
+        "XDG_CONFIG_HOME": f"{sandbox_home}/.config",
+        "XDG_DATA_HOME": f"{sandbox_home}/.local/share",
+        "XDG_CACHE_HOME": f"{sandbox_home}/.cache",
+        "DBUS_SESSION_BUS_ADDRESS": "",
+        "WINEPREFIX": wineprefix,
+        "WINEARCH": arch,
+        "WINEDLLOVERRIDES": WINEDLLOVERRIDES_DEFAULT,
+        "WINEDEBUG": "err+all,fixme+all" if debug else "-all",
+    }
+
+    # Display (shared host X11 :0 — see THREAT_MODEL.md Section 4.3)
+    if not no_x11:
+        display = os.environ.get("DISPLAY", "")
+        m = X11_DISPLAY_RE.match(display)
+        if not m:
+            if dry_run:
+                warn(f"DISPLAY={display!r} not set or unsupported; X11 socket omitted in preview")
+            else:
+                die(f"DISPLAY={display!r} is missing or unsupported (use --no-x11 for CLI apps)")
+        else:
+            x_sock = Path(f"/tmp/.X11-unix/X{m.group(1)}")
+            if x_sock.exists():
+                st_x = x_sock.lstat()
+                if not stat.S_ISSOCK(st_x.st_mode):
+                    die(f"X11 socket path is not a socket: {x_sock}")
+                argv += ["--dir", "/tmp/.X11-unix", "--bind", str(x_sock), str(x_sock)]
+            elif not dry_run:
+                die(f"X11 socket not found: {x_sock}")
+
+            env_vars["DISPLAY"] = display
+            xauth_host = Path(os.environ.get("XAUTHORITY", str(host_home / ".Xauthority")))
+            if xauth_host.exists() or xauth_host.is_symlink():
+                st_a = xauth_host.lstat()
+                if stat.S_ISLNK(st_a.st_mode) or not stat.S_ISREG(st_a.st_mode):
+                    die(f"XAUTHORITY must be a regular file (not symlink): {xauth_host}")
+                if st_a.st_uid != uid or (st_a.st_mode & (stat.S_IWGRP | stat.S_IWOTH)):
+                    die(f"XAUTHORITY ownership/permissions are unsafe: {xauth_host}")
+                xauth_dst = f"{runtime_dir}/Xauthority"
+                argv += ["--ro-bind", str(xauth_host), xauth_dst]
+                env_vars["XAUTHORITY"] = xauth_dst
+            elif not dry_run:
+                die(f"XAUTHORITY cookie not found: {xauth_host} (use --no-x11 for CLI apps)")
+
+    # Opt-in GPU acceleration
+    if gpu:
+        if Path("/dev/dri").is_dir():
+            argv += ["--dev-bind", "/dev/dri", "/dev/dri"]
+        elif not dry_run:
+            die("/dev/dri not available on this system")
+
+    # Opt-in PipeWire / PulseAudio
+    if audio:
+        pw_sock = Path(runtime_dir) / "pipewire-0"
+        if pw_sock.exists() and stat.S_ISSOCK(pw_sock.lstat().st_mode):
+            argv += ["--bind", str(pw_sock), str(pw_sock)]
+        pa_sock = Path(runtime_dir) / "pulse" / "native"
+        if pa_sock.exists() and stat.S_ISSOCK(pa_sock.lstat().st_mode):
+            argv += [
+                "--perms", "0700",
+                "--dir", f"{runtime_dir}/pulse",
+                "--bind", str(pa_sock), str(pa_sock),
+            ]
+            env_vars["PULSE_SERVER"] = f"unix:{pa_sock}"
+        elif not pw_sock.exists() and not dry_run:
+            warn("no PipeWire or PulseAudio socket found in runtime dir")
+
+    for k, v in env_vars.items():
+        argv += ["--setenv", k, v]
+
+    entry_cmd = [
+        PYTHON_BIN,
+        "-I",
+        ENTRY_BIN,
+        "--mode", mode,
+        "--arch", arch,
+    ]
+    if target_rel:
+        entry_cmd += ["--target", target_rel]
+    if subdir_rel and subdir_rel != ".":
+        entry_cmd += ["--subdir", subdir_rel]
+    if prefix_dir is not None:
+        entry_cmd += ["--persistent"]
+    if extra:
+        entry_cmd += ["--", *extra]
+
+    argv += ["--", *entry_cmd]
+    return argv
+
+
+def main() -> None:
+    if os.geteuid() == 0 or os.getuid() == 0:
+        die("refusing to run Wine as root (do not invoke via sudo or agora-connect)")
+
+    args, extra = parse_cli()
+    uid = os.getuid()
+    pw = pwd.getpwuid(uid)
+    host_home = Path(pw.pw_dir)
+
+    if args.list:
+        cmd_list(host_home)
+        return
+    if args.purge:
+        cmd_purge(host_home, args.purge)
+        return
+
+    if args.prefix and args.init_prefix and args.prefix != args.init_prefix:
+        die("--prefix and --init-prefix conflict")
+    if args.scratch_disk and (args.prefix or args.init_prefix):
+        die("--scratch-disk applies only to disposable mode")
+    if args.tmpfs_size is not None and (args.prefix or args.init_prefix or args.scratch_disk):
+        die("--tmpfs-size applies only to disposable tmpfs mode")
+
+    prefix_name = args.init_prefix or args.prefix
+
+    if args.init_prefix:
+        if args.target or args.builtin:
+            die("--init-prefix cannot be combined with a target .exe or --builtin")
+        mode, target_rel, subdir_rel = "init-only", "", "."
+        in_src, in_dst = None, None
+    elif args.builtin:
+        if args.target:
+            die("specify either --builtin or a target .exe/.msi, not both")
+        if args.dir_ro:
+            die("--dir-ro cannot be combined with --builtin")
+        mode, target_rel, subdir_rel = "builtin", args.builtin, "."
+        in_src, in_dst = None, None
+    elif args.target:
+        mode, in_src, in_dst, target_rel, subdir_rel = validate_host_input_exe(
+            args.target, host_home, dir_ro=args.dir_ro
+        )
+    else:
+        die("specify a target .exe/.msi, --builtin <tool>, --init-prefix <name>, --list, or --purge <name>")
+
+    share_out: Path | None = None
+    if args.share_out:
+        share_out = validate_share_out(args.share_out, host_home)
+
+    has_64, has_32 = installed_wine_arches()
+    default_arch = "win32" if (has_32 and not has_64) else "win64"
+
+    # Determine arch (honor existing persistent prefix arch marker if already initialized)
+    arch = args.arch or default_arch
+    if prefix_name:
+        if not PREFIX_NAME_RE.fullmatch(prefix_name):
+            die(f"invalid prefix name {prefix_name!r} (must match ^[a-z0-9][a-z0-9_-]{{0,31}}$)")
+        existing_arch_file = host_home / PREFIX_ROOT_NAME / prefix_name / ".agora-wine-arch"
+        if existing_arch_file.is_file() and not existing_arch_file.is_symlink():
+            recorded = existing_arch_file.read_text(encoding="utf-8").strip()
+            if recorded in ("win64", "win32"):
+                if args.arch is not None and args.arch != recorded:
+                    die(f"prefix '{prefix_name}' is '{recorded}', cannot launch with --arch {args.arch}")
+                arch = recorded
+
+    check_root_owned_exec(BWRAP_BIN, "bubblewrap", required=True)
+    check_root_owned_exec(ENTRY_BIN, "agora-wine-entry", required=not args.dry_run)
+    check_wine_installed(dry_run=args.dry_run, arch=arch, has_64=has_64, has_32=has_32)
+
+    tmpfs_bytes: int | None = None
+    if not prefix_name and not args.scratch_disk:
+        tmpfs_bytes = compute_tmpfs_bytes(args.tmpfs_size)
+
+    # Side-effect-free dry run
+    if args.dry_run:
+        preview_prefix = (host_home / PREFIX_ROOT_NAME / prefix_name) if prefix_name else None
+        preview_scratch = (host_home / CACHE_EPHEMERAL_REL / "dryrun-placeholder") if args.scratch_disk else None
+        argv = build_bwrap_argv(
+            uid=uid,
+            host_home=host_home,
+            mode=mode,
+            target_rel=target_rel,
+            subdir_rel=subdir_rel,
+            in_src=in_src,
+            in_dst=in_dst,
+            dir_ro=args.dir_ro,
+            share_out=share_out,
+            prefix_dir=preview_prefix,
+            scratch_dir=preview_scratch,
+            tmpfs_bytes=tmpfs_bytes,
+            arch=arch,
+            audio=args.audio,
+            gpu=args.gpu,
+            no_x11=args.no_x11,
+            debug=args.debug,
+            dry_run=True,
+            extra=extra,
+        )
+        print(shlex.join(argv))
+        return
+
+    lock_fd: int | None = None
+    prefix_dir: Path | None = None
+    scratch_dir: Path | None = None
+    proc: subprocess.Popen[bytes] | None = None
+
+    def _forward_sig(signum: int, _frame: object) -> None:
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.send_signal(signum)
+            except OSError:
+                pass
+
+    try:
+        if prefix_name:
+            proot = get_prefix_root(host_home, create=True)
+            lock_fd = acquire_prefix_lock(proot, prefix_name)
+            prefix_dir = validate_prefix_dir(proot, prefix_name, create=True)
+        elif args.scratch_disk:
+            base = host_home / CACHE_EPHEMERAL_REL
+            base.mkdir(mode=0o700, parents=True, exist_ok=True)
+            scratch_dir = Path(tempfile.mkdtemp(prefix="run-", dir=str(base)))
+            os.chmod(scratch_dir, 0o700)
+
+        argv = build_bwrap_argv(
+            uid=uid,
+            host_home=host_home,
+            mode=mode,
+            target_rel=target_rel,
+            subdir_rel=subdir_rel,
+            in_src=in_src,
+            in_dst=in_dst,
+            dir_ro=args.dir_ro,
+            share_out=share_out,
+            prefix_dir=prefix_dir,
+            scratch_dir=scratch_dir,
+            tmpfs_bytes=tmpfs_bytes,
+            arch=arch,
+            audio=args.audio,
+            gpu=args.gpu,
+            no_x11=args.no_x11,
+            debug=args.debug,
+            dry_run=False,
+            extra=extra,
+        )
+
+        signal.signal(signal.SIGINT, _forward_sig)
+        signal.signal(signal.SIGTERM, _forward_sig)
+
+        proc = subprocess.Popen(argv, shell=False)
+        rc = proc.wait()
+    finally:
+        if scratch_dir is not None and scratch_dir.exists():
+            shutil.rmtree(scratch_dir, ignore_errors=True)
+        if lock_fd is not None:
+            try:
+                fcntl.flock(lock_fd, fcntl.LOCK_UN)
+            finally:
+                os.close(lock_fd)
+
+    if rc < 0:
+        sys.exit(128 + (-rc))
+    sys.exit(rc)
+
+
+if __name__ == "__main__":
+    main()

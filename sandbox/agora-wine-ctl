@@ -1,0 +1,246 @@
+#!/usr/bin/python3 -I
+"""
+agora-wine-ctl — Privileged Polkit helper for on-demand Wine install/removal.
+
+Subcommands:
+  agora-wine-ctl status          (unprivileged OK; prints JSON status)
+  agora-wine-ctl install-64      (root/pkexec; lean amd64 wine64 only)
+  agora-wine-ctl install-32-only (root/pkexec; i386 multiarch + wine32:i386 only)
+  agora-wine-ctl install-both    (root/pkexec; wine64 + wine32:i386)
+  agora-wine-ctl install-32      (deprecated alias for install-both)
+  agora-wine-ctl remove          (root/pkexec; purges all Wine packages)
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import stat
+import subprocess
+import sys
+from pathlib import Path
+
+DPKG_BIN = "/usr/bin/dpkg"
+DPKG_QUERY_BIN = "/usr/bin/dpkg-query"
+APT_GET_BIN = "/usr/bin/apt-get"
+IP_CANDIDATES = ("/usr/sbin/ip", "/usr/bin/ip")
+NETNS_FILE = Path("/run/netns/agora-ns")
+NETNS_RESOLV = Path("/etc/netns/agora-ns/resolv.conf")
+
+PKGS_64 = ("wine", "wine64", "libwine")
+PKGS_32_ONLY = ("wine", "wine32:i386", "libwine:i386")
+PKGS_BOTH = ("wine", "wine64", "wine32:i386")
+PKGS_REMOVE = ("wine", "wine64", "wine32:i386", "libwine", "libwine:i386")
+
+CLEAN_ENV = {
+    "PATH": "/usr/sbin:/usr/bin:/sbin:/bin",
+    "DEBIAN_FRONTEND": "noninteractive",
+    "LANG": "C.UTF-8",
+}
+
+
+def die(msg: str, code: int = 1) -> None:
+    print(f"agora-wine-ctl: {msg}", file=sys.stderr)
+    sys.exit(code)
+
+
+def resolve_ip_bin() -> str:
+    for cand in IP_CANDIDATES:
+        p = Path(cand)
+        if p.exists():
+            st = p.resolve(strict=True).lstat()
+            if (
+                stat.S_ISREG(st.st_mode)
+                and st.st_uid == 0
+                and not (st.st_mode & (stat.S_IWGRP | stat.S_IWOTH))
+            ):
+                return cand
+    die("trusted ip binary not found in /usr/sbin/ip or /usr/bin/ip")
+    raise AssertionError("unreachable")
+
+
+def pkg_status(pkg: str) -> dict[str, str | bool]:
+    res = subprocess.run(
+        [DPKG_QUERY_BIN, "-W", "-f=${db:Status-Status}|${Version}\n", pkg],
+        capture_output=True,
+        text=True,
+        env=CLEAN_ENV,
+        shell=False,
+        check=False,
+    )
+    if res.returncode == 0 and res.stdout.strip():
+        parts = res.stdout.strip().split("|", 1)
+        installed = parts[0] == "installed"
+        version = parts[1] if len(parts) > 1 else ""
+        return {"installed": installed, "version": version if installed else ""}
+    return {"installed": False, "version": ""}
+
+
+def foreign_archs() -> list[str]:
+    res = subprocess.run(
+        [DPKG_BIN, "--print-foreign-architectures"],
+        capture_output=True,
+        text=True,
+        env=CLEAN_ENV,
+        shell=False,
+        check=False,
+    )
+    if res.returncode != 0:
+        return []
+    return [line.strip() for line in res.stdout.splitlines() if line.strip()]
+
+
+def installed_mode() -> tuple[bool, bool, str]:
+    has_64 = bool(pkg_status("wine64")["installed"])
+    has_32 = bool(pkg_status("wine32:i386")["installed"])
+    if has_64 and has_32:
+        mode = "both"
+    elif has_64:
+        mode = "64"
+    elif has_32:
+        mode = "32"
+    else:
+        mode = "none"
+    return has_64, has_32, mode
+
+
+def require_root_and_netns() -> str:
+    if os.geteuid() != 0:
+        die("this action requires root (run via: /usr/bin/pkexec /usr/local/sbin/agora-wine-ctl <cmd>)")
+    if not NETNS_FILE.exists():
+        die(f"network namespace '{NETNS_FILE}' not found; is agora-cage.service active?")
+    if not NETNS_RESOLV.is_file() or NETNS_RESOLV.stat().st_size == 0:
+        die(f"DNS config '{NETNS_RESOLV}' missing or empty; connect Ethernet/Wi-Fi/VPN in agora-ns first")
+    return resolve_ip_bin()
+
+
+def ensure_i386_arch() -> None:
+    if "i386" not in foreign_archs():
+        res = subprocess.run(
+            [DPKG_BIN, "--add-architecture", "i386"],
+            env=CLEAN_ENV,
+            shell=False,
+            check=False,
+        )
+        if res.returncode != 0:
+            die(f"dpkg --add-architecture i386 failed (exit {res.returncode})")
+
+
+def run_in_ns(ip_bin: str, cmd: list[str]) -> None:
+    full = [ip_bin, "netns", "exec", "agora-ns", *cmd]
+    res = subprocess.run(full, env=CLEAN_ENV, shell=False, check=False)
+    if res.returncode != 0:
+        die(f"command failed in agora-ns (exit {res.returncode}): {' '.join(cmd)}")
+
+
+def cmd_status() -> None:
+    has_64, has_32, mode = installed_mode()
+    payload = {
+        "installed_mode": mode,
+        "has_64": has_64,
+        "has_32": has_32,
+        "foreign_architectures": foreign_archs(),
+        "packages": {
+            p: pkg_status(p)
+            for p in (
+                "wine",
+                "wine64",
+                "wine32:i386",
+                "libwine",
+                "libwine:i386",
+                "bubblewrap",
+                "xserver-xephyr",
+                "pipewire-pulse",
+            )
+        },
+        "amd64_wine_lib_dir": Path("/usr/lib/x86_64-linux-gnu/wine").is_dir(),
+        "i386_wine_lib_dir": Path("/usr/lib/i386-linux-gnu/wine").is_dir(),
+    }
+    print(json.dumps(payload, indent=2))
+
+
+def cmd_install_64() -> None:
+    ip_bin = require_root_and_netns()
+    has_64, has_32, _ = installed_mode()
+    if has_64 and not has_32:
+        print("64-bit Wine is already installed (no changes needed).")
+        return
+    if has_32:
+        die("32-bit Wine (wine32:i386) is already installed; use 'install-both' to add 64-bit, or 'remove' first.")
+    run_in_ns(ip_bin, [APT_GET_BIN, "update"])
+    run_in_ns(ip_bin, [APT_GET_BIN, "install", "-y", "--no-install-recommends", *PKGS_64])
+    print("Installed lean 64-bit Wine stack (wine64 only; no i386 multiarch added).")
+
+
+def cmd_install_32_only() -> None:
+    ip_bin = require_root_and_netns()
+    has_64, has_32, _ = installed_mode()
+    if has_32 and not has_64:
+        print("32-bit Wine is already installed (no changes needed).")
+        return
+    if has_64:
+        die("64-bit Wine (wine64) is already installed; use 'install-both' to add 32-bit, or 'remove' first.")
+    ensure_i386_arch()
+    run_in_ns(ip_bin, [APT_GET_BIN, "update"])
+    run_in_ns(ip_bin, [APT_GET_BIN, "install", "-y", "--no-install-recommends", *PKGS_32_ONLY])
+    print("Installed 32-bit-only Wine stack (wine32:i386; no wine64).")
+
+
+def cmd_install_both() -> None:
+    ip_bin = require_root_and_netns()
+    has_64, has_32, _ = installed_mode()
+    if has_64 and has_32:
+        print("Both 64-bit and 32-bit Wine are already installed (no changes needed).")
+        return
+    ensure_i386_arch()
+    run_in_ns(ip_bin, [APT_GET_BIN, "update"])
+    run_in_ns(ip_bin, [APT_GET_BIN, "install", "-y", "--no-install-recommends", *PKGS_BOTH])
+    print("Installed Wine 64-bit + 32-bit (wine64 + wine32:i386) stack.")
+
+
+def cmd_remove() -> None:
+    if os.geteuid() != 0:
+        die("this action requires root (run via: /usr/bin/pkexec /usr/local/sbin/agora-wine-ctl remove)")
+    to_purge = [p for p in PKGS_REMOVE if pkg_status(p)["installed"]]
+    if not to_purge:
+        print("No Wine packages are currently installed.")
+        return
+    res = subprocess.run(
+        [APT_GET_BIN, "purge", "-y", "--", *to_purge],
+        env=CLEAN_ENV,
+        shell=False,
+        check=False,
+    )
+    if res.returncode != 0:
+        die(f"apt-get purge failed (exit {res.returncode})")
+    print(f"Purged: {', '.join(to_purge)}")
+    print("Optional cleanup: sudo apt-get autoremove --purge (and dpkg --remove-architecture i386 if unused).")
+
+
+def main() -> None:
+    if len(sys.argv) != 2:
+        die("usage: agora-wine-ctl {status|install-64|install-32-only|install-both|remove}")
+    action = sys.argv[1]
+    if action == "status":
+        cmd_status()
+    elif action == "install-64":
+        cmd_install_64()
+    elif action == "install-32-only":
+        cmd_install_32_only()
+    elif action == "install-both":
+        cmd_install_both()
+    elif action == "install-32":
+        print(
+            "agora-wine-ctl: note: 'install-32' is deprecated; running 'install-both' "
+            "(use 'install-32-only' for 32-bit only).",
+            file=sys.stderr,
+        )
+        cmd_install_both()
+    elif action == "remove":
+        cmd_remove()
+    else:
+        die(f"unknown action: {action!r} (expected: status, install-64, install-32-only, install-both, remove)")
+
+
+if __name__ == "__main__":
+    main()

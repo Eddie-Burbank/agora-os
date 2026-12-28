@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Agora Wine (Offline Sandbox)
+Comment=Run Windows .exe/.msi files offline inside bubblewrap + Wine
+Exec=/usr/local/bin/agora-wine-gui %f
+TryExec=/usr/local/bin/agora-wine-gui
+Icon=/opt/agora/sandbox/agora-wine.svg
+Terminal=false
+Categories=System;Utility;Emulator;
+MimeType=application/x-ms-dos-executable;application/x-msi;application/x-msdownload;
+DBusActivatable=false
+StartupNotify=true

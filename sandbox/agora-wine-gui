@@ -1,0 +1,2 @@
+#!/bin/sh
+exec /usr/bin/python3 -I /opt/agora/sandbox/agora_wine_gui.py "$@"

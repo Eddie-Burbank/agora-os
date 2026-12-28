@@ -1,0 +1,245 @@
+#!/usr/bin/python3 -I
+"""
+agora-wine-entry — In-sandbox entrypoint executed inside bubblewrap by agora-wine.
+
+Runs strictly as the unprivileged desktop user inside an isolated mount/net/PID
+namespace. Never invoked directly on the host.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import signal
+import subprocess
+import sys
+from pathlib import Path
+
+WINE_BIN = "/usr/bin/wine"
+WINEBOOT_BIN = "/usr/bin/wineboot"
+WINESERVER_BIN = "/usr/bin/wineserver"
+
+BUILTINS = frozenset({
+    "winecfg",
+    "notepad",
+    "regedit",
+    "cmd",
+    "explorer",
+    "taskmgr",
+    "control",
+})
+
+
+def die(msg: str, code: int = 1) -> None:
+    print(f"agora-wine-entry: {msg}", file=sys.stderr, flush=True)
+    sys.exit(code)
+
+
+def validate_rel_path(rel: str, allow_dot: bool = False) -> str:
+    if "\x00" in rel or "\r" in rel or "\n" in rel or "\\" in rel:
+        die(f"invalid relative path: {rel!r}")
+    if rel.startswith("/"):
+        die(f"expected relative path, got absolute: {rel!r}")
+    parts = [p for p in rel.split("/") if p]
+    if any(p == ".." for p in parts):
+        die(f"path traversal rejected: {rel!r}")
+    parts = [p for p in parts if p != "."]
+    if not parts:
+        if allow_dot:
+            return "."
+        die("empty target path")
+    return "/".join(parts)
+
+
+def to_win_drive_path(drive_letter: str, rel: str) -> str:
+    return f"{drive_letter.upper()}:\\" + rel.replace("/", "\\")
+
+
+def ensure_home_dirs(home: Path, prefix: Path) -> None:
+    for d in (home / ".config", home / ".local" / "share", home / ".cache", prefix):
+        d.mkdir(mode=0o700, parents=True, exist_ok=True)
+
+
+def run_wineserver(flag: str, timeout: int) -> None:
+    try:
+        subprocess.run(
+            [WINESERVER_BIN, flag],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=timeout,
+            shell=False,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        if flag == "-w":
+            print("agora-wine-entry: wineserver -w timed out; sending -k", file=sys.stderr, flush=True)
+            run_wineserver("-k", 10)
+    except OSError:
+        pass
+
+
+def manage_dosdevices(prefix: Path, has_in: bool, has_out: bool) -> None:
+    dos = prefix / "dosdevices"
+    dos.mkdir(mode=0o700, parents=True, exist_ok=True)
+
+    # Remove Z: -> "/" (defense in depth on top of bwrap isolation)
+    z_link = dos / "z:"
+    if z_link.is_symlink():
+        try:
+            if os.readlink(z_link) == "/":
+                z_link.unlink()
+        except OSError:
+            pass
+
+    def sync_drive(letter: str, target: str, enabled: bool) -> None:
+        link = dos / f"{letter}:"
+        if enabled:
+            if link.is_symlink():
+                try:
+                    if os.readlink(link) == target:
+                        return
+                    link.unlink()
+                except OSError:
+                    return
+            elif link.exists():
+                return
+            link.symlink_to(target)
+        else:
+            if link.is_symlink():
+                try:
+                    if os.readlink(link) == target:
+                        link.unlink()
+                except OSError:
+                    pass
+
+    sync_drive("d", "/in", has_in)
+    sync_drive("e", "/out", has_out)
+
+
+def init_prefix_if_needed(home: Path, prefix: Path, arch: str, persistent: bool) -> None:
+    marker = home / ".agora-wine-arch"
+    if persistent and marker.is_file():
+        recorded = marker.read_text(encoding="utf-8").strip()
+        if recorded in ("win32", "win64") and recorded != arch:
+            die(f"prefix architecture mismatch: prefix is '{recorded}', requested '{arch}'")
+
+    if (prefix / "system.reg").is_file():
+        return
+
+    res = subprocess.run(
+        [WINEBOOT_BIN, "--init"],
+        stdin=subprocess.DEVNULL,
+        timeout=180,
+        shell=False,
+        check=False,
+    )
+    run_wineserver("-w", 60)
+    if res.returncode != 0 or not (prefix / "system.reg").is_file():
+        die(f"wineboot --init failed (exit {res.returncode})")
+
+    if persistent:
+        tmp = home / ".agora-wine-arch.tmp"
+        tmp.write_text(f"{arch}\n", encoding="utf-8")
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, marker)
+
+
+def parse_args() -> tuple[argparse.Namespace, list[str]]:
+    raw = sys.argv[1:]
+    if "--" in raw:
+        idx = raw.index("--")
+        ours, extra = raw[:idx], raw[idx + 1 :]
+    else:
+        ours, extra = raw, []
+
+    parser = argparse.ArgumentParser(prog="agora-wine-entry")
+    parser.add_argument("--mode", required=True, choices=("run", "msi", "builtin", "init-only"))
+    parser.add_argument("--target", default="")
+    parser.add_argument("--subdir", default=".")
+    parser.add_argument("--arch", required=True, choices=("win64", "win32"))
+    parser.add_argument("--persistent", action="store_true")
+    return parser.parse_args(ours), extra
+
+
+def main() -> None:
+    if os.geteuid() == 0:
+        die("refusing to run as root")
+
+    args, extra = parse_args()
+
+    home_raw = os.environ.get("HOME", "")
+    prefix_raw = os.environ.get("WINEPREFIX", "")
+    if not home_raw or not prefix_raw:
+        die("HOME and WINEPREFIX must be set")
+
+    home = Path(home_raw)
+    prefix = Path(prefix_raw)
+    ensure_home_dirs(home, prefix)
+
+    # Set up clean signal handling early (PID 1 in a PID namespace ignores default SIGTERM/SIGINT)
+    child_proc: list[subprocess.Popen[bytes] | None] = [None]
+    interrupted = [False]
+
+    def _on_signal(signum: int, _frame: object) -> None:
+        interrupted[0] = True
+        p = child_proc[0]
+        if p is not None and p.poll() is None:
+            try:
+                p.send_signal(signum)
+            except OSError:
+                pass
+
+    signal.signal(signal.SIGTERM, _on_signal)
+    signal.signal(signal.SIGINT, _on_signal)
+
+    init_prefix_if_needed(home, prefix, args.arch, args.persistent)
+
+    has_in = Path("/in").is_dir()
+    has_out = Path("/out").is_dir()
+    manage_dosdevices(prefix, has_in=has_in, has_out=has_out)
+
+    if args.mode == "init-only":
+        run_wineserver("-w", 30)
+        return
+
+    if args.mode == "builtin":
+        if args.target not in BUILTINS:
+            die(f"disallowed builtin tool: {args.target!r}")
+        cmd = [WINE_BIN, args.target, *extra]
+        cwd = str(prefix / "drive_c")
+    elif args.mode in ("run", "msi"):
+        if not has_in:
+            die("/in staging mount is missing")
+        rel_target = validate_rel_path(args.target, allow_dot=False)
+        rel_subdir = validate_rel_path(args.subdir, allow_dot=True)
+        cwd_path = Path("/in") if rel_subdir == "." else (Path("/in") / rel_subdir)
+        if not cwd_path.is_dir():
+            die(f"working directory missing in sandbox: {cwd_path}")
+        win_target = to_win_drive_path("d", rel_target)
+        if args.mode == "msi":
+            cmd = [WINE_BIN, "msiexec", "/i", win_target, *extra]
+        else:
+            cmd = [WINE_BIN, win_target, *extra]
+        cwd = str(cwd_path)
+    else:
+        die(f"unsupported mode: {args.mode!r}")
+
+    rc = 1
+    try:
+        proc = subprocess.Popen(cmd, cwd=cwd, shell=False)
+        child_proc[0] = proc
+        rc = proc.wait()
+    finally:
+        if interrupted[0]:
+            run_wineserver("-k", 10)
+        else:
+            run_wineserver("-w", 30)
+
+    if rc < 0:
+        sys.exit(128 + (-rc))
+    sys.exit(rc)
+
+
+if __name__ == "__main__":
+    main()
