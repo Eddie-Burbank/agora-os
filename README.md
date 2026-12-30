@@ -5,6 +5,7 @@
 ---
 
 > **Agora OS `v0.05` — Major Security Release & Shift to Stable Testing**
+> 
 > **TO BE UPLOADED WITHIN THE NEXT 24 HOURS**
 >
 > With the release of **`v0.05`**, Agora OS is taking a major step forward in security and hardening—headlined by upgrading **`iroh` to `v2.0` (bringing Post-Quantum Resistant Encryption)** alongside a wave of core security fixes across the stack.
