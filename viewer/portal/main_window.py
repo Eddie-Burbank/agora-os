@@ -33,6 +33,7 @@ from portal.chat_tab import ChatTab
 from portal.config import PROFILE_DIR
 from portal.contacts_tab import ContactsTab
 from portal.ipc import run_daemon_async
+from portal.feeds_tab import FeedsTab
 from portal.mail_tab import MailTab
 from portal.media_bridge import MediaBridge, detect_external_player
 from portal.sites_mod_tab import SitesModTab
@@ -40,6 +41,9 @@ from portal.wifi_dialog import WifiDialog
 from portal.vpn_dialog import VpnDialog, _VpnCmdWorker
 from portal.services_dialog import ServicesDialog
 from portal.backup_dialog import BackupDialog
+from portal.audit_dialog import AuditDialog
+from portal.bundle_dialog import BundleDialog
+from portal.discovery_dialog import DiscoveryDialog
 from portal.onboarding import (
     AGORA_ROOT,
     NodeTemplateDialog,
@@ -232,6 +236,7 @@ class AgoraPortal(QMainWindow):
         self._tray_icon_normal = _make_portal_tray_icon(unread=False)
         self._tray_icon_unread = _make_portal_tray_icon(unread=True)
         self._mail_unread = 0
+        self._feeds_unread = 0
         self._chat_unread = 0
         self._mod_attention = 0
         self._welcome_dlg: WelcomeDialog | None = None
@@ -241,6 +246,7 @@ class AgoraPortal(QMainWindow):
         self._was_fullscreen = bool(start_fullscreen)
         self._tray: QSystemTrayIcon | None = None
         self._tray_act_mail = None
+        self._tray_act_feeds = None
         self._tray_act_chat = None
         self._tray_act_mod = None
         self._tray_act_vpn = None
@@ -264,6 +270,7 @@ class AgoraPortal(QMainWindow):
         self.refresh_status()
         self.refresh_local_files()
         self.mail_tab.refresh_mail()
+        self.feeds_tab.refresh_feeds(silent=True)
         self.contacts_tab.refresh_all()
         self.sites_mod_tab.refresh_sites(silent=True)
         self.refresh_vpn_status()
@@ -306,6 +313,9 @@ class AgoraPortal(QMainWindow):
         self._tray_act_mail = menu.addAction("P2P Mail")
         self._tray_act_mail.triggered.connect(lambda: self._open_to_tab(self.mail_tab))
 
+        self._tray_act_feeds = menu.addAction("Feeds")
+        self._tray_act_feeds.triggered.connect(lambda: self._open_to_tab(self.feeds_tab))
+
         self._tray_act_chat = menu.addAction("Live Chat")
         self._tray_act_chat.triggered.connect(lambda: self._open_to_tab(self.chat_tab))
 
@@ -316,6 +326,8 @@ class AgoraPortal(QMainWindow):
         act_wifi.triggered.connect(self.open_wifi_dialog)
         self._tray_act_vpn = menu.addAction("VPN Tunnel...")
         self._tray_act_vpn.triggered.connect(self.open_vpn_dialog)
+        act_audit = menu.addAction("Security Audit...")
+        act_audit.triggered.connect(self.open_audit_dialog)
 
         menu.addSeparator()
         act_quit = menu.addAction("Quit Agora Portal")
@@ -344,12 +356,14 @@ class AgoraPortal(QMainWindow):
     def _update_tray_badge(self):
         if self._tray is None:
             return
-        total = self._mail_unread + self._chat_unread + self._mod_attention
+        total = self._mail_unread + self._feeds_unread + self._chat_unread + self._mod_attention
         self._tray.setIcon(self._tray_icon_unread if total > 0 else self._tray_icon_normal)
         if total > 0:
             parts = []
             if self._mail_unread:
                 parts.append(f"{self._mail_unread} mail")
+            if self._feeds_unread:
+                parts.append(f"{self._feeds_unread} feed")
             if self._chat_unread:
                 parts.append(f"{self._chat_unread} chat")
             if self._mod_attention:
@@ -361,6 +375,10 @@ class AgoraPortal(QMainWindow):
         if self._tray_act_mail is not None:
             self._tray_act_mail.setText(
                 f"P2P Mail ({self._mail_unread})" if self._mail_unread > 0 else "P2P Mail"
+            )
+        if self._tray_act_feeds is not None:
+            self._tray_act_feeds.setText(
+                f"Feeds ({self._feeds_unread})" if self._feeds_unread > 0 else "Feeds"
             )
         if self._tray_act_chat is not None:
             self._tray_act_chat.setText(
@@ -438,6 +456,7 @@ class AgoraPortal(QMainWindow):
         if self._tray is not None:
             self._tray.hide()
         self._media_bridge.stop()
+        self.feeds_tab.stop_polling()
         self.chat_tab.stop_polling()
         self.sites_mod_tab.stop_polling()
         if hasattr(self, "_vpn_timer"):
@@ -479,6 +498,12 @@ class AgoraPortal(QMainWindow):
         act_backup.triggered.connect(self.open_backup_dialog)
         act_svcs = menu.addAction("Published Services...")
         act_svcs.triggered.connect(self.open_services_dialog)
+        act_audit = menu.addAction("Security Audit...")
+        act_audit.triggered.connect(self.open_audit_dialog)
+        act_bundle = menu.addAction("Offline Bundles (.agorapkg)...")
+        act_bundle.triggered.connect(self.open_bundle_dialog)
+        act_disc = menu.addAction("Node Discovery...")
+        act_disc.triggered.connect(self.open_discovery_dialog)
         menu.addSeparator()
         act_open_dir = menu.addAction("Open ~/Agora Folder")
         act_open_dir.triggered.connect(self.open_agora_folder)
@@ -583,6 +608,12 @@ class AgoraPortal(QMainWindow):
         self.mail_tab.activate_tab.connect(lambda: self.center_tabs.setCurrentWidget(self.mail_tab))
         self.mail_tab.unread_count_changed.connect(self._update_mail_tab_badge)
         self.center_tabs.addTab(self.mail_tab, "P2P Mail")
+
+        self.feeds_tab = FeedsTab(is_private_client=self._is_private_client_template())
+        self.feeds_tab.log_message.connect(self.log)
+        self.feeds_tab.unread_count_changed.connect(self._update_feeds_tab_badge)
+        self.feeds_tab.open_agora_url.connect(self._open_feed_url_in_portal)
+        self.center_tabs.addTab(self.feeds_tab, "Feeds")
 
         self.chat_tab = ChatTab(username=self.profile.get("username") or default_username())
         self.chat_tab.log_message.connect(self.log)
@@ -710,6 +741,10 @@ class AgoraPortal(QMainWindow):
         vpn_row.addWidget(btn_vpn)
         right_layout.addLayout(vpn_row)
 
+        btn_audit = QPushButton("Security Audit...")
+        btn_audit.clicked.connect(self.open_audit_dialog)
+        right_layout.addWidget(btn_audit)
+
         lbl_log = QLabel("ACTIVITY LOG")
         lbl_log.setObjectName("sectionHeader")
         right_layout.addWidget(lbl_log)
@@ -800,6 +835,12 @@ class AgoraPortal(QMainWindow):
         self.node_setup["template_applied"] = True
         save_node_setup(self.node_setup)
         self._update_template_label()
+        self.feeds_tab.set_private_client(self._is_private_client_template())
+        run_daemon_async(
+            self._workers,
+            {"cmd": "disc_set_private", "private_client": self._is_private_client_template()},
+            lambda _r: None,
+        )
 
         # Sync presence posture live on daemon
         self.profile["node_online"] = node_on
@@ -871,6 +912,22 @@ class AgoraPortal(QMainWindow):
         dlg.open_service_requested.connect(self._open_service_url_in_portal)
         dlg.exec()
 
+    def open_audit_dialog(self):
+        dlg = AuditDialog(self)
+        dlg.exec()
+
+    def open_bundle_dialog(self):
+        dlg = BundleDialog(self)
+        dlg.exec()
+
+    def open_discovery_dialog(self):
+        dlg = DiscoveryDialog(private_client=self._is_private_client_template(), parent=self)
+        dlg.log_message.connect(self.log)
+        dlg.open_service_requested.connect(self._open_service_url_in_portal)
+        dlg.save_contact_requested.connect(self.contacts_tab.open_save_contact_dialog)
+        dlg.block_node_requested.connect(self.contacts_tab.open_block_dialog)
+        dlg.exec()
+
     def _open_service_url_in_portal(self, url: str):
         self._open_to_tab(self.browser_tab)
         for attr in ("navigate", "load_url", "open_url"):
@@ -935,6 +992,27 @@ class AgoraPortal(QMainWindow):
         except Exception as e:
             self.log(f"[ERR] Could not open {AGORA_ROOT}: {e}")
 
+    def _is_private_client_template(self) -> bool:
+        tid = str(self.node_setup.get("template_id") or "").strip().lower()
+        tname = template_display_name(tid).strip().lower()
+        return ("private" in tid) or ("private client" in tname)
+
+    def _open_feed_url_in_portal(self, url: str):
+        self._open_to_tab(self.browser_tab)
+        self.browser_tab.handle_agora_url(url)
+
+    def _update_feeds_tab_badge(self, unread: int):
+        self._feeds_unread = max(0, int(unread))
+        idx = self.center_tabs.indexOf(self.feeds_tab)
+        if idx >= 0:
+            if self._feeds_unread > 0:
+                self.center_tabs.setTabIcon(idx, self._unread_dot_icon)
+                self.center_tabs.setTabText(idx, f"Feeds ({self._feeds_unread})")
+            else:
+                self.center_tabs.setTabIcon(idx, QIcon())
+                self.center_tabs.setTabText(idx, "Feeds")
+        self._update_tray_badge()
+
     def _update_mail_tab_badge(self, unread: int):
         self._mail_unread = max(0, int(unread))
         idx = self.center_tabs.indexOf(self.mail_tab)
@@ -979,6 +1057,7 @@ class AgoraPortal(QMainWindow):
         self._contacts_cache = list(contacts)
         self._peers_cache = list(peers)
         self.mail_tab.set_directory(contacts, peers)
+        self.feeds_tab.set_directory(contacts, peers)
         self.browser_tab.set_directory(contacts, peers)
         self.mail_tab.refresh_mail(silent=True)
         self._refresh_peer_tree_combo()
@@ -1217,6 +1296,11 @@ class AgoraPortal(QMainWindow):
                 save_profile(self.profile)
                 self._apply_profile_ui()
 
+            run_daemon_async(
+                self._workers,
+                {"cmd": "disc_set_private", "private_client": self._is_private_client_template()},
+                lambda _r: None,
+            )
             short_id = f"{self.my_endpoint_id[:10]}...{self.my_endpoint_id[-6:]}"
             self.status_label.setText(
                 f"Online (agora-ns) | ID: {short_id} | Files: {resp.get('public_files', 0)}"
