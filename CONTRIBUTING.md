@@ -1,8 +1,8 @@
 # Contributing to Agora OS
 
-Thank you for checking out **Agora OS**! Whether you are a security researcher trying to escape `agora-ns` or `bubblewrap` (across `Agora-Store` or `agora-wine`), a pentester auditing the `agora-svc` Service Publisher boundary, the 10 custom zero-TCP Published Services, `agora-onion`, `agora-llm.service`, `agora-searxng.service`, or `agora-wine-ctl`, a tester running a dual-VM `.ova` cluster, a Python/Qt developer, a Linux packaging tinkerer, or a creator building air-gapped web services and `[SITE]` apps—you are very welcome here.
+Thank you for checking out **Agora OS**! Whether you are a security researcher trying to escape `agora-ns` or `bubblewrap` (across `Agora-Store` or `agora-wine`), a pentester auditing the `agora-svc-*` per-service isolation boundary, the 10 custom zero-TCP Published Services, `agora-onion`, `agora-llm.service`, `agora-searxng.service`, `agora-audit`, `agora-bundle`, `agora_discovery.py`, `agora_feeds.py`, or `agora-wine-ctl`, a tester running a dual-VM `.ova` cluster, a Python/Qt developer, a Linux packaging tinkerer, or a creator building air-gapped web services and `[SITE]` apps—you are very welcome here.
 
-> **Project Stage Notice:** Agora OS **`v0.04-prebeta`** is **available now for testing** as an independent open-source project with **rapid daily updates**. There are no corporate sponsors or SLA guarantees—we build carefully, document honestly, ship clean code, and welcome sharp technical feedback and pull requests. Check back regularly for the latest `.ova` builds and codebase updates.
+> **Project Stage Notice:** Agora OS **`v0.05`** is **available now for stable testing and security auditing** as an independent open-source project. With `v0.05` (upgrading `iroh` to `2.0.0` with post-quantum encryption and landing Tracks 1–9), we have dialed back our rapid daily release cadence to give auditors and users a stable target to break-test. There are no corporate sponsors or SLA guarantees—we build carefully, document honestly, ship clean code, and welcome sharp technical feedback and pull requests.
 
 ---
 
@@ -48,7 +48,7 @@ Because Agora OS enforces a strict loopback-only firewall in the root desktop na
 
 ---
 
-## 3. Repository Layout & Runtime Paths (`v0.04`)
+## 3. Repository Layout & Runtime Paths (`v0.05`)
 
 When developing inside an Agora OS VM, source files in your repo (or `/media/sf_shared/`) deploy to `/opt/agora/` and system paths (remember to strip Windows CRLF line endings with `sudo sed -i 's/\r$//'` when syncing from VirtualBox `vboxsf`):
 
@@ -62,71 +62,57 @@ When developing inside an Agora OS VM, source files in your repo (or `/media/sf_
 | `sandbox/tor-browser-developers.gpg` | `/usr/share/keyrings/tor-browser-developers.gpg` | Pinned Tor Browser Developers signing keyring |
 | `sandbox/agora-tor.desktop` / `.svg` | `/usr/share/applications/agora-tor.desktop` | Cinnamon menu launcher & icon for Tor Browser (Caged) |
 | `sandbox/agora-sweep-nics.sh` | `/opt/agora/sandbox/agora-sweep-nics.sh` | Boot & `udev` hotplug NIC / Wi-Fi `wiphy` radio sweeper |
-| `sandbox/agora-wifi.py` | `/usr/local/sbin/agora-wifi` | Privileged (`python3 -I`) caged Wi-Fi helper |
-| `sandbox/agora-wifi-cli` | `/usr/local/bin/agora-wifi` | User-facing `sudo` wrapper for `agora-wifi` |
+| `sandbox/agora-wifi.py` / `agora-wifi-cli` | `/usr/local/sbin/agora-wifi`, `/usr/local/bin/agora-wifi` | Privileged (`python3 -I`) caged Wi-Fi helper & `sudo` wrapper |
 | `sandbox/agora-vpn` | `/usr/local/sbin/agora-vpn` | Privileged caged BYO WireGuard VPN helper (`agora-ns`) |
 | `sandbox/dhcpcd.exit-hook` | `/etc/dhcpcd.exit-hook` | Isolated DNS updater & active-VPN DNS-leak guard |
 | `sandbox/agora-publish` | `/usr/local/bin/agora-publish` | CLI to register, toggle, list, and HTTP-probe published Unix-socket services |
-| `sandbox/agora-onion` / `.service` / `.sudoers` | `/usr/local/sbin/agora-onion`, `/etc/systemd/system/agora-onion.service`, `/etc/sudoers.d/agora-onion` | Tor v3 `.onion` mirroring for `/run/agora-services/*.sock` |
+| `sandbox/agora-onion` / `.service` / `.sudoers` | `/usr/local/sbin/agora-onion`, `/etc/systemd/system/agora-onion.service`, `/etc/sudoers.d/agora-onion` | Tor v3 `.onion` mirroring for `/run/agora-services/` (RO in `v0.05`) |
 | `sandbox/agora-backup` / `org.agora.backup.policy` | `/usr/local/sbin/agora-backup`, `/usr/share/polkit-1/actions/org.agora.backup.policy` | Polkit-gated encrypted node identity backup & restore |
-| `sandbox/agora-services.conf` | `/etc/tmpfiles.d/agora-services.conf` | Creates `/run/agora-services` (`3770 root:agora-svc`) on boot |
-| `sandbox/20-services.conf` | `/etc/systemd/system/agora-daemon.service.d/20-services.conf` | Adds `agora-svc` supplementary group & `ReadWritePaths` to `agora-daemon` |
+| `sandbox/sysusers-agora-services.conf` | `/etc/sysusers.d/agora-services.conf` | Dedicated `agora-svc-*` system users & `agora-svc` group (Track 2) |
+| `sandbox/agora-services.conf` | `/etc/tmpfiles.d/agora-services.conf` | Creates `/run/agora-services` (`3770`) and 10 per-service `2750` subdirs |
+| `sandbox/20-services.conf` | `/etc/systemd/system/agora-daemon.service.d/20-services.conf` | Adds `agora-svc` supplementary group & `ReadWritePaths` (`/var/lib/agora/card`, `services`) |
+| `sandbox/30-discovery.conf` | `/etc/systemd/system/agora-daemon.service.d/30-discovery.conf` | Adds `/var/lib/agora/discovery` to `agora-daemon` `ReadWritePaths` |
 | `sandbox/key-guard.conf` | `/etc/systemd/system/agora-daemon.service.d/key-guard.conf` | Pre-start guard clearing 0-byte `secret.key` files before daemon boot |
-| `sandbox/agora-launch` | `/usr/local/bin/agora-launch` | Zero-shell `bubblewrap` launcher for catalog apps (`--dry-run` supported) |
+| `sandbox/agora-audit` / `org.agora.audit.policy` | `/usr/local/bin/agora-audit`, `/usr/share/polkit-1/actions/org.agora.audit.policy` | Read-only security self-audit CLI & Polkit action (Track 3) |
+| `sandbox/agora-bundle` | `/usr/local/bin/agora-bundle` | Ed25519-signed `.agorapkg` offline sneakernet bundle CLI (Track 7) |
+| `sandbox/agora-launch` | `/usr/local/bin/agora-launch` | Zero-shell `bubblewrap` launcher (`--dry-run`, `--nested-x11`, Wayland guard) |
 | `sandbox/agora-store` | `/usr/local/bin/agora-store` | Wrapper launching `/opt/agora/store/agora_store.py` |
-| `sandbox/agora-store-ctl` | `/usr/local/sbin/agora-store-ctl` | Polkit-gated allowlist APT & Published Service helper |
-| `sandbox/org.agora.store.policy` | `/usr/share/polkit-1/actions/org.agora.store.policy` | Polkit `auth_admin_keep` policy for `agora-store-ctl` |
+| `sandbox/agora-store-ctl` / `org.agora.store.policy` | `/usr/local/sbin/agora-store-ctl`, `/usr/share/polkit-1/actions/org.agora.store.policy` | Polkit-gated allowlist APT & Published Service helper |
 | `sandbox/agora-store.desktop` | `/usr/local/share/applications/agora-store.desktop` | Cinnamon menu & panel launcher for Agora-Store |
-| `sandbox/agora-llm-run` | `/usr/local/libexec/agora-llm-run` | Backend selector (`cpu`/`vulkan`/`cuda`) launching `llama-server` on Unix socket |
-| `sandbox/agora-llm.service` | `/etc/systemd/system/agora-llm.service` | Hardened `PrivateNetwork=yes` unit serving `/run/agora-llm/llm.sock` |
-| `sandbox/agora-llm-ctl` | `/usr/local/sbin/agora-llm-ctl` | Polkit-gated (`python3 -I`) LLM, Whisper, Piper, Kokoro, BYO & GPU controller |
-| `sandbox/agora-llm-setup-gpu` | `/usr/local/sbin/agora-llm-setup-gpu` | Optional bare-metal `vulkan`/`cuda` backend builder & drop-in installer |
-| `sandbox/org.agora.llm.policy` | `/usr/share/polkit-1/actions/org.agora.llm.policy` | Polkit `auth_admin_keep` policy for `agora-llm-ctl` |
+| `sandbox/agora-llm-run` / `agora-llm.service` | `/usr/local/libexec/agora-llm-run`, `/etc/systemd/system/agora-llm.service` | Offline `PrivateNetwork=yes` `llama-server` on `/run/agora-llm/llm.sock` |
+| `sandbox/agora-llm-ctl` / `agora-llm-setup-gpu` / `org.agora.llm.policy` | `/usr/local/sbin/agora-llm-ctl`, `/usr/local/sbin/agora-llm-setup-gpu`, `/usr/share/polkit-1/actions/org.agora.llm.policy` | Polkit-gated (`python3 -I`) LLM, Whisper, Piper, Kokoro, BYO & GPU controller |
 | `sandbox/agora-searxng.service` | `/etc/systemd/system/agora-searxng.service` | Hardened single-user SearXNG (`gunicorn`) inside `agora-ns`, Unix socket only |
-| `sandbox/agora-wine` | `/usr/local/bin/agora-wine` | Zero-shell offline `bubblewrap` launcher for Windows `.exe`/`.msi` binaries |
-| `sandbox/agora-wine-entry` | `/usr/local/libexec/agora-wine-entry` | In-sandbox (`python3 -I`) prefix init, `Z:` stripper, `D:\`/`E:\` mapper & signal handler |
-| `sandbox/agora-wine-ctl` | `/usr/local/sbin/agora-wine-ctl` | Polkit-gated 3-tier Wine runtime manager (`install-64`/`install-32-only`/`install-both`/`remove`) |
-| `sandbox/agora-wine-gui` | `/usr/local/bin/agora-wine-gui` | Wrapper launching `/opt/agora/sandbox/agora_wine_gui.py` |
-| `sandbox/agora_wine_gui.py` | `/opt/agora/sandbox/agora_wine_gui.py` | Wide two-column (`1120×620`) dark-mode PyQt6 Wine launcher GUI (no scroll) |
-| `sandbox/agora-wine.svg` | `/opt/agora/sandbox/agora-wine.svg` | Custom icon for Agora Wine Sandbox |
-| `sandbox/agora-wine.desktop` | `/usr/local/share/applications/agora-wine.desktop` | Nemo/Cinnamon menu & `.exe`/`.msi` right-click launcher (no auto-exec) |
-| `sandbox/org.agora.wine.policy` | `/usr/share/polkit-1/actions/org.agora.wine.policy` | Polkit `auth_admin_keep` policy for `agora-wine-ctl` |
-| `assistant/agora_tray.py` | `/opt/agora/assistant/agora_tray.py` | PyQt6 tray UI (bottom-right anchor, streaming TTS, single-shot amber `Web` toggle) |
-| `assistant/agora_docs_rag.py` | `/opt/agora/assistant/agora_docs_rag.py` | Schema v2 SQLite FTS5 RAG indexer over `/opt/agora/docs/` |
-| `assistant/kokoro_worker.py` | `/opt/agora/assistant/kokoro_worker.py` | Warm CPU Kokoro-82M `onnxruntime` worker (auto-unloads after 60s idle) |
-| `assistant/agora_web_search.py` | `/opt/agora/assistant/agora_web_search.py` | Zero-dependency stdlib JSON client for `/run/agora-searxng/searxng.sock` |
-| `assistant/agora-assistant` | `/usr/local/bin/agora-assistant` | Wrapper launching `agora_tray.py` (`--minimized` / `--tray-or-toggle`) |
-| `assistant/agora-assistant.svg` | `/opt/agora/assistant/agora-assistant.svg` | Matching dark/green icon for tray & Cinnamon menu |
-| `assistant/agora-assistant.desktop` | `/usr/local/share/applications/agora-assistant.desktop` | Cinnamon menu launcher (`--tray-or-toggle`) |
-| `assistant/agora-assistant-autostart.desktop` | `/etc/xdg/autostart/agora-assistant.desktop` | Login autostart entry (`--minimized`, `X-GNOME-Autostart-Delay=5`) |
+| `sandbox/agora-wine` / `agora-wine-entry` / `agora-wine-ctl` | `/usr/local/bin/agora-wine`, `/usr/local/libexec/agora-wine-entry`, `/usr/local/sbin/agora-wine-ctl` | Offline `bwrap` Wine launcher (`--nested-x11`, `--recipe`), entrypoint & 3-tier runtime manager |
+| `sandbox/wine-recipes.json` | `/opt/agora/sandbox/wine-recipes.json` | Root-owned (`0644`) allowlist of 8 text-only Wine compatibility presets (Track 5) |
+| `sandbox/agora_wine_gui.py` / `agora-wine-gui` / `.desktop` / `.svg` / `org.agora.wine.policy` | `/opt/agora/sandbox/agora_wine_gui.py`, `/usr/local/bin/agora-wine-gui`, `/usr/local/share/applications/agora-wine.desktop`, `/usr/share/polkit-1/actions/org.agora.wine.policy` | Wide two-column (`1120×620`) dark-mode PyQt6 Wine launcher GUI & Polkit policy |
+| `assistant/agora_tray.py` / `agora_docs_rag.py` / `kokoro_worker.py` / `agora_web_search.py` | `/opt/agora/assistant/*.py` | PyQt6 tray UI, Schema v2 FTS5 Docs RAG, Kokoro worker & Unix-socket SearXNG client |
+| `assistant/agora-assistant` / `.svg` / `.desktop` / `-autostart.desktop` | `/usr/local/bin/agora-assistant`, `/opt/agora/assistant/agora-assistant.svg`, `/usr/local/share/applications/agora-assistant.desktop`, `/etc/xdg/autostart/agora-assistant.desktop` | Tray launcher, icon, menu entry & autostart |
 | `docs/*.md` | `/opt/agora/docs/*.md` | `README.md`, `CONTRIBUTING.md`, `THREAT_MODEL.md`, `ASSISTANT_GUIDE.md` indexed for local RAG |
-| `services/agora_*.py` (10 services) | `/opt/agora/services/agora_*.py` | Zero-JS, stdlib-only Published Services (`paste`, `drop`, `board`, `card`, `blog`, `gallery`, `wiki`, `poll`, `git`, `bookmarks`) |
-| `sandbox/agora-*.service` (10 units) | `/etc/systemd/system/agora-*.service` | Hardened (`PrivateNetwork=yes`, `ProtectSystem=strict`) systemd units for custom services |
-| `store/catalog.json` | `/opt/agora/store/catalog.json` | Root-owned (`0644`) allowlist of **150 desktop apps + 11 Published Services** |
-| `store/agora_store.py` | `/opt/agora/store/agora_store.py` | Standalone PyQt6 Agora-Store desktop UI |
-| `store/agora-store.svg` | `/opt/agora/store/agora-store.svg` | Custom dark/green Agora-Store panel & menu icon |
-| `daemon/agora_daemon.py` | `/opt/agora/daemon/agora_daemon.py` | Dual-ALPN (`agora/1` + `agora/svc/1`) `iroh` QUIC daemon & Unix bridges |
-| `daemon/agora_services.py` | `/opt/agora/daemon/agora_services.py` | Service Publisher registry, socket validator, QUIC byte splicer & `svc-bridge.sock` |
-| `daemon/agora_ctl.py` | `/opt/agora/daemon/agora_ctl.py` | Local CLI client for `/run/agora/daemon.sock` |
+| `services/agora_*.py` (10 services) | `/opt/agora/services/agora_*.py` | Zero-JS, stdlib-only Published Services (`agora_card.py` reads `snapshot.json` only) |
+| `sandbox/agora-*.service` (10 units) | `/etc/systemd/system/agora-*.service` | Hardened (`agora-svc-*`, `PrivateNetwork=yes`, `AF_UNIX`, `ProtectSystem=strict`) systemd units |
+| `store/catalog.json` / `agora_store.py` / `agora-store.svg` | `/opt/agora/store/` | Root-owned (`0644`) allowlist of **150 desktop apps + 11 Published Services** & PyQt6 Store UI |
+| `daemon/agora_daemon.py` / `agora_services.py` / `agora_discovery.py` / `agora_ctl.py` | `/opt/agora/daemon/` | Dual-ALPN `iroh 2.0.0` (Rust `1.7.0` PQ) daemon, `SO_PEERCRED` service splicer, opt-in discovery & CLI |
 | `indexer/agora_index.py` | `/opt/agora/indexer/agora_index.py` | SQLite FTS5 search, contacts & blocklist |
 | `mail/agora_mail.py` | `/opt/agora/mail/agora_mail.py` | Ed25519 `v2` dead-drop mail store |
 | `chat/agora_chat.py` | `/opt/agora/chat/agora_chat.py` | RAM-only live P2P chat manager |
 | `sites/agora_sites.py` | `/opt/agora/sites/agora_sites.py` | Declarative SQLite + Ed25519 `[SITE]` backend |
-| `viewer/portal/*.py` | `/opt/agora/viewer/portal/*.py` | Modular PyQt6 + QtWebEngine Portal UI (`service_proxy.py`, `services_dialog.py`, `backup_dialog.py`, `vpn_dialog.py`, `wifi_dialog.py`, etc.) |
-| `scripts/build-agora-llm.sh` | *(build helper)* | Builds `llama.cpp`, `whisper.cpp` & Piper venv (includes `pipewire-audio wireplumber`) |
-| `scripts/install-agora-searxng.sh` | `/usr/local/sbin/install-agora-searxng.sh` | Builds local single-user SearXNG venv & `/etc/searxng/settings.yml` |
-| `scripts/agora-golden-wipe.sh` | `/opt/agora/scripts/agora-golden-wipe.sh` | Wipes keys, VPN/Wi-Fi creds, DBs, all 11 services' data, `.onion` keys, LLM weights/caches, Store apps/sandboxes, Wine packages/prefixes/unused `i386`, & zeroes free space |
-| `scripts/test_published_services.py` | *(verification harness)* | 28-test end-to-end Published Services & `.onion` verification suite |
+| `viewer/portal/*.py` | `/opt/agora/viewer/portal/*.py` | Modular Portal UI (`service_proxy.py`, `services_dialog.py`, `audit_dialog.py`, `agora_feeds.py`, `feeds_tab.py`, `bundle_dialog.py`, `discovery_dialog.py`, `backup_dialog.py`, `vpn_dialog.py`, `wifi_dialog.py`, etc.) |
+| `scripts/` | `/opt/agora/scripts/` | `build-agora-llm.sh`, `install-agora-searxng.sh`, `agora-golden-wipe.sh`, `audit_catalog.py`, `test_published_services.py`, `test_track{2..8}_*.py`, `test_v004_dual_node.py` |
 
 ---
 
-## 4. Running Automated Checks & Verification
+## 4. Running Automated Checks & Verification (`v0.05`)
 
 ```bash
-# Python syntax (daemon venv + host Portal + Services + Store + AI Assistant + SearXNG + Wine + CLIs)
+# 1. One-command read-only security self-audit
+sudo agora-audit
+sudo agora-audit --strict --json
+
+# 2. Python syntax across daemon venv, Portal, Services, Store, Assistant, Wine & CLIs
 sudo /opt/agora/venv/bin/python -m py_compile \
   /opt/agora/daemon/agora_daemon.py \
   /opt/agora/daemon/agora_services.py \
+  /opt/agora/daemon/agora_discovery.py \
   /opt/agora/indexer/agora_index.py \
   /opt/agora/mail/agora_mail.py \
   /opt/agora/chat/agora_chat.py \
@@ -137,51 +123,34 @@ python3 -m py_compile \
   /usr/local/bin/agora-launch \
   /usr/local/sbin/agora-store-ctl \
   /usr/local/bin/agora-publish \
+  /usr/local/bin/agora-audit \
+  /usr/local/bin/agora-bundle \
   /usr/local/sbin/agora-llm-ctl \
   /usr/local/bin/agora-wine \
   /usr/local/libexec/agora-wine-entry \
   /usr/local/sbin/agora-wine-ctl \
   /opt/agora/sandbox/agora_wine_gui.py
 
-# Shell syntax
-bash -n \
-  /usr/local/sbin/agora-setup-cage.sh \
-  /opt/agora/sandbox/agora-sweep-nics.sh \
-  /usr/local/bin/agora-connect \
-  /usr/local/libexec/agora-tor-session \
-  /usr/local/sbin/agora-llm-setup-gpu \
-  /usr/local/sbin/install-agora-searxng.sh \
-  /opt/agora/scripts/agora-golden-wipe.sh
-
-# Agora-Store status & dry-run verification
-agora-store-ctl status
-agora-launch --dry-run keepassxc
-agora-launch --dry-run qbittorrent
-agora-launch --dry-run agora-paste
-
-# Local AI, Docs RAG & SearXNG checks (zero TCP ports, zero sudo)
-/usr/local/sbin/agora-llm-ctl status
-/usr/local/sbin/agora-llm-ctl recommend
-python3 /opt/agora/assistant/agora_docs_rag.py --status
-python3 /opt/agora/assistant/agora_docs_rag.py --search "agora-wine"
-python3 /opt/agora/assistant/agora_docs_rag.py --search "agora-drop multipart quota"
-python3 /opt/agora/assistant/agora_web_search.py "debian trixie backports"
-curl -sf --unix-socket /run/agora-llm/llm.sock http://localhost/health || true
-curl -sf --unix-socket /run/agora-searxng/searxng.sock \
-  'http://localhost/search?q=debian+trixie+backports&format=json' | head -c 200; echo
-
-# Isolated Native Wine checks (safe without modifying prefixes)
-/usr/local/sbin/agora-wine-ctl status
-agora-wine --dry-run --no-x11 --builtin cmd -- /c "echo OK"
-agora-wine --no-x11 --builtin cmd -- /c "echo DONE"
-
-# Published Services end-to-end suite (28/28)
+# 3. Track verification suites (Tracks 2–9)
 python3 scripts/test_published_services.py
+sudo python3 scripts/test_track2_isolation.py
+python3 scripts/test_track4_iroh.py
+sudo python3 scripts/test_track5_recipes.py
+python3 scripts/test_track6_feeds.py
+python3 scripts/test_track7_bundles.py
+python3 scripts/test_track8_discovery.py
+python3 scripts/audit_catalog.py
+# Dual-node golden-image check (pass Node B's ticket):
+python3 scripts/test_v004_dual_node.py --peer <node-b-ticket>
 
-# Daemon/service exposure scores, socket boundaries & zero stray TCP ports
-systemd-analyze security agora-daemon.service | tail -n 3
-systemd-analyze security agora-searxng.service | tail -n 3
-systemctl is-active agora-root-lockdown agora-cage agora-daemon agora-searxng
+# 4. Sandbox, Nested Xephyr, Wine Recipes, Local AI & SearXNG checks
+agora-store-ctl status
+agora-launch --dry-run --nested-x11 keepassxc
+agora-wine --list-recipes
+agora-wine --dry-run --nested-x11 --no-x11 --builtin cmd -- /c "echo OK"
+/usr/local/sbin/agora-llm-ctl status
+python3 /opt/agora/assistant/agora_docs_rag.py --status
+python3 /opt/agora/assistant/agora_web_search.py "debian trixie backports"
 ss -tulnp
 sudo ip netns exec agora-ns ss -tulnp
 ```
@@ -195,21 +164,19 @@ Want a privacy-respecting Debian application added to **`Agora-Store`** (`store/
 Open a post in **GitHub Discussions** with:
 - **App name & Debian Trixie package name** (`apt-cache policy <pkg>`)
 - **Required network mode:** `none` (offline), `agora-ns` (caged clearnet/VPN), `svc-bridge` (Agoranet Unix socket only), or `published-service`
-- **Capabilities needed:** `audio` (PipeWire/PulseAudio), `gpu` (`/dev/dri`), or any specific folders you expect it to read/write
+- **Capabilities needed:** `audio` (PipeWire/PulseAudio), `gpu` (`/dev/dri`), `nested_x11` (optional Xephyr), or any specific folders you expect it to read/write
 - **Why it fits Agora OS:** Keep suggestions lean, open-source, and free of mandatory cloud accounts or telemetry.
-
-*(Developers can also submit a PR directly adding a tested entry to `store/catalog.json` or verifying `.desktop` filenames and binary paths across the 150-app catalog!)*
 
 ---
 
 ## 6. Coding & Security Conventions
 
 1. **Fail Closed, Always:** Abort and keep interfaces `DOWN` rather than falling back to permissive defaults.
-2. **Respect Privilege Boundaries (`agora`, `agora-svc`, `agora-llm`, `agora-searxng`):** Never add hosted third-party web servers to group `agora`. Built-in services and `agora-llm.service` must enforce `PrivateNetwork=yes`, `NoNewPrivileges=yes`, and `ProtectSystem=strict`.
-3. **No Shell Injection / No `pkexec` PATH Assumptions / No Secret Leakage:** Use `subprocess.run([...], shell=False)` and `os.execv` exclusively. Privileged Python helpers must use `#!/usr/bin/python3 -I` and reference **full binary paths** (`/usr/local/bin/agora-connect`, `/usr/sbin/ip`, `/usr/bin/bwrap`, `/usr/bin/dpkg-query`) because `pkexec` strips `/usr/local/bin` from `PATH`.
-4. **Treat All Remote Input & Logs as Hostile:** Escape all remote strings (`html.escape(...)`, `Qt.TextFormat.PlainText`, `appendPlainText` in log consoles), wrap untrusted web-search snippets inside `<web_results>` delimiters, use parameterized SQL, reject symlinks in `/run/agora-services` and `~/.agora-wine-prefixes`, and reject raw SVG uploads.
+2. **Respect Privilege Boundaries (`agora`, `agora-svc`, `agora-svc-*`, `agora-llm`, `agora-searxng`):** Never add third-party web servers or `agora-svc-*` users to group `agora`. Built-in services and `agora-llm.service` must enforce `PrivateNetwork=yes`, `RestrictAddressFamilies=AF_UNIX`, `NoNewPrivileges=yes`, and `ProtectSystem=strict`.
+3. **No Shell Injection / No `pkexec` PATH Assumptions / No Secret Leakage:** Use `#!/usr/bin/python3 -I`, `subprocess.run([...], shell=False)`, `os.execv`, and full absolute paths (`/usr/local/bin/agora-connect`, `/usr/sbin/ip`, `/usr/bin/bwrap`, `/usr/bin/Xephyr`, `/usr/bin/dpkg-query`) inside privileged helpers because `pkexec` strips `/usr/local/bin` from `PATH`.
+4. **Treat All Remote Input & Logs as Hostile:** Escape all remote strings (`html.escape(...)`, `Qt.TextFormat.PlainText`, `appendPlainText` in log consoles), wrap untrusted web-search snippets inside `<web_results>` delimiters, use parameterized SQL, reject symlinks in `/run/agora-services` and `~/.agora-wine-prefixes`, reject raw/disguised SVG uploads, and verify binary magic bytes.
 5. **Respect Cinnamon / X11 Quirks:** For SVG panel icons using gradients on flat horizontal strokes, set `gradientUnits="userSpaceOnUse"` so GTK/librsvg doesn't drop lines. For hide/show tray popups under Muffin, re-anchor via `setGeometry()` on non-spontaneous `showEvent()` rather than one-shot positioning.
-6. **Stay Modular:** Keep `viewer/portal/`, `daemon/`, `assistant/`, and `services/` modules focused, with zero external pip dependencies for Published Services and `agora_web_search.py`.
+6. **Stay Modular:** Keep `viewer/portal/`, `daemon/`, `assistant/`, and `services/` modules focused, with zero external pip dependencies for Published Services, `agora_feeds.py`, `agora-bundle`, and `agora_web_search.py`.
 7. **Respect the Dark Brutalist UI:** Match `#0d0d0f` / `#121212` / `#181818` backgrounds, `#35a854` / `#7ee787` accents, `#e06c3a` warnings/active-egress toggles, `#3b82f6` unread dots, and `#8b2c2c` / `#ff7b72` error states.
 8. **Zero Telemetry:** Never add analytics, crash reporters, silent update pings, or unprompted clearnet fetches.
 
@@ -217,16 +184,11 @@ Open a post in **GitHub Discussions** with:
 
 ## 7. High-Impact Ways to Contribute Right Now
 
-- **Security Audits (`v0.04` Priority):** See Section 5 of [`THREAT_MODEL.md`](THREAT_MODEL.md) — especially:
-  - **Local AI Assistant & SearXNG:** `agora-llm-ctl` (SHA-256 pinning for remaining models/voices & `pkexec` arg handling), `agora-llm-setup-gpu`, `agora-searxng.service` (`InaccessiblePaths`, `settings.yml` rotation in `agora-golden-wipe.sh`), `agora_web_search.py` (JSON cap, scheme filter & prompt-injection framing), and `agora_docs_rag.py`.
-  - **Isolated Native Wine Runner:** `agora-wine`, `agora-wine-entry` (`Z:` removal persistence, symlink/TOCTOU races on `--prefix`/`--dir-ro`/`--share-out`/`XAUTHORITY`), `agora-wine-ctl` (allowlists, `i386` toggling), and `agora_wine_gui.py` (plain-text log safety, `QProcess` argv handling).
-  - **10 Custom Published Services, 150-App `Agora-Store` & Core Stack:** `agora_drop.py`, `agora_git.py`, `agora_blog.py` / `agora_wiki.py`, `agora_bookmarks.py`, `agora-store-ctl`, `agora-launch`, `agora-connect store-bwrap`, `agora-onion`, `agora-backup`, `agora_services.py`, `service_proxy.py`, `agora-tor-session`, `agora-vpn`, and `agora-wifi`.
+- **Security Audits (`v0.05` Stable Testing Priority):** See Section 5 of [`THREAT_MODEL.md`](THREAT_MODEL.md) — especially Tracks 1–8 (`--nested-x11` Xephyr, `agora-svc-*` & `SO_PEERCRED`, `agora-audit`, `iroh 2.0.0` PQ transport, `wine-recipes.json`, `agora_feeds.py` Expat XML, `agora-bundle` `.agorapkg`, and `agora_discovery.py`), alongside `agora-llm.service`, `agora-searxng.service`, `agora-wine*`, and the 150-app `Agora-Store`.
 - **Pin Remaining SHA-256 Digests in `agora-llm-ctl`:** Verify and submit upstream digests for `gemma-4-E2B-it-Q4_K_M.gguf`, `gemma-4-12b-it-Q4_K_M.gguf`, Whisper `.bin` files, `kokoro-v1.0.onnx`, and `voices-v1.0.bin`.
-- **Optional `Xephyr` (`--nested-x11`) Support:** Help wire the pre-installed `xserver-xephyr` binary into `agora-wine` and `agora-launch` to isolate X11 GUI apps from `:0`.
-- **Verify `.desktop` & Binary Paths in `store/catalog.json`:** Test-install apps from the 150-app catalog on Debian Trixie and report any upstream `.desktop` filename or `exec` path mismatches.
-- **Self-Contained Service Templates:** Package clean, CDN-free, zero-JS dark-mode web apps targeting `/run/agora-services/<slug>.sock`.
+- **Curate Additional Wine Recipes (`wine-recipes.json`):** Submit tested, text-only presets for common offline Windows utilities.
 - **Bare-Metal & USB Wi-Fi Hardware Reports:** Share `lspci -nnk` / `lsusb` + `agora-wifi status --json` results.
-- **Debian 13 `live-build` Bare-Metal ISO:** Help codify the full stack into a reproducible hybrid live/install ISO under `scripts/`.
+- **Track 10 — Debian 13 `live-build` Bare-Metal ISO:** Help codify the audited `v0.05` stack into a reproducible hybrid live/install ISO with LUKS full-disk encryption under `scripts/`.
 
 ---
 
@@ -234,11 +196,11 @@ Open a post in **GitHub Discussions** with:
 
 Include your environment (VirtualBox `.ova` vs. bare metal, `uname -r`, RAM/CPU count), component, exact steps to reproduce, and redacted logs:
 
+- `sudo agora-audit --no-color`
 - `journalctl -u agora-daemon -n 40 --no-pager`
 - `journalctl -u agora-<service> -n 30 --no-pager`
 - `journalctl -u agora-llm -n 30 --no-pager` & `/usr/local/sbin/agora-llm-ctl status`
 - `journalctl -u agora-searxng -n 30 --no-pager`
-- `journalctl -t agora-tor -n 20 --no-pager`
 - `/usr/local/sbin/agora-wine-ctl status` & `agora-wine --dry-run ...`
 - `agora-publish list`, `agora-store-ctl status`, `agora-wifi status --json`
 
