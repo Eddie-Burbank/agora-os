@@ -18,10 +18,6 @@
 
 ---
 
-Agora OS is a sovereign, privacy-focused, Debian-based Linux operating system designed around a simple premise: the internet should live on people's desks, not inside corporate data centers. Built on a lean Debian 13 (Trixie) base with a `trixie-backports` hardware-enablement kernel and the Cinnamon desktop, Agora OS pairs **strict multi-layer host-level network isolation** with a native, tracker-free, cryptographically authenticated peer-to-peer ecosystem—featuring a **general-purpose, air-gapped Service Publisher** with **Tor v3 `.onion` mirroring**, **11 zero-TCP Published Services** (isolated under dedicated `agora-svc-*` system users and anti-squat socket subdirectories), a **Portal GUI for Published Services**, a standalone **`bubblewrap`-sandboxed `Agora-Store` with 150 curated desktop applications**, an **offline-first local AI assistant & voice stack (`agora-llm.service`) with local Unix-socket SearXNG search**, an **offline `bubblewrap`-isolated Native Wine Runner (`agora-wine`)** with optional nested **`Xephyr`** and curated JSON compatibility recipes, **one-command `agora-audit`**, **Portal Atom/RSS feed subscriptions**, **signed offline `.agorapkg` sneakernet bundles**, and **opt-in decentralized `agora-card` discovery**.
-
----
-
 # Table of Contents
 
 1. [The Manifesto](#the-manifesto)
