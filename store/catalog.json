@@ -41,26 +41,6 @@
       "audio": false,
       "gpu": false
     },
-    "gpa": {
-      "name": "GNU Privacy Assistant",
-      "summary": "Lightweight offline OpenPGP key manager, file signer, and encryption tool.",
-      "category": "Security",
-      "type": "desktop",
-      "apt_packages": [
-        "gpa"
-      ],
-      "exec": [
-        "/usr/bin/gpa"
-      ],
-      "desktop_files": [
-        "gpa.desktop"
-      ],
-      "icon": "gpa",
-      "net_mode": "none",
-      "gui": true,
-      "audio": false,
-      "gpu": false
-    },
     "gimp": {
       "name": "GIMP",
       "summary": "Offline raster image editor for artwork, photography, and node graphics.",
@@ -1643,26 +1623,6 @@
       "audio": false,
       "gpu": false
     },
-    "zulucrypt-gui": {
-      "name": "zuluCrypt",
-      "summary": "Offline GUI for creating and managing encrypted LUKS/VeraCrypt containers.",
-      "category": "Security",
-      "type": "desktop",
-      "apt_packages": [
-        "zulucrypt-gui"
-      ],
-      "exec": [
-        "/usr/bin/zuluCrypt-gui"
-      ],
-      "desktop_files": [
-        "zuluCrypt-gui.desktop"
-      ],
-      "icon": "zuluCrypt",
-      "net_mode": "none",
-      "gui": true,
-      "audio": false,
-      "gpu": false
-    },
     "sirikali": {
       "name": "SiriKali",
       "summary": "Offline GUI frontend for CryFS, EncFS, and gocryptfs encrypted folders.",
@@ -2243,26 +2203,6 @@
       "audio": false,
       "gpu": false
     },
-    "trojita": {
-      "name": "Trojita",
-      "summary": "Fast, bandwidth-conscious Qt IMAP email client routed via agora-ns.",
-      "category": "Network",
-      "type": "desktop",
-      "apt_packages": [
-        "trojita"
-      ],
-      "exec": [
-        "/usr/bin/trojita"
-      ],
-      "desktop_files": [
-        "org.kde.trojita.desktop"
-      ],
-      "icon": "trojita",
-      "net_mode": "agora-ns",
-      "gui": true,
-      "audio": false,
-      "gpu": false
-    },
     "kmail": {
       "name": "KMail",
       "summary": "KDE clearnet email client with OpenPGP/S-MIME support routed via agora-ns.",
@@ -2283,46 +2223,6 @@
       "audio": false,
       "gpu": false
     },
-    "linphone-desktop": {
-      "name": "Linphone",
-      "summary": "Encrypted open-source SIP VoIP and messaging client routed via agora-ns.",
-      "category": "Network",
-      "type": "desktop",
-      "apt_packages": [
-        "linphone-desktop"
-      ],
-      "exec": [
-        "/usr/bin/linphone"
-      ],
-      "desktop_files": [
-        "linphone.desktop"
-      ],
-      "icon": "linphone",
-      "net_mode": "agora-ns",
-      "gui": true,
-      "audio": true,
-      "gpu": false
-    },
-    "jami": {
-      "name": "Jami",
-      "summary": "Distributed P2P encrypted messaging, voice, and video routed via agora-ns.",
-      "category": "Network",
-      "type": "desktop",
-      "apt_packages": [
-        "jami"
-      ],
-      "exec": [
-        "/usr/bin/jami"
-      ],
-      "desktop_files": [
-        "net.jami.Jami.desktop"
-      ],
-      "icon": "jami",
-      "net_mode": "agora-ns",
-      "gui": true,
-      "audio": true,
-      "gpu": true
-    },
     "psi-plus": {
       "name": "Psi+",
       "summary": "Power-user XMPP client with OMEMO/PGP encryption routed via agora-ns.",
@@ -2341,26 +2241,6 @@
       "net_mode": "agora-ns",
       "gui": true,
       "audio": true,
-      "gpu": false
-    },
-    "smuxi-frontend-gnome": {
-      "name": "Smuxi",
-      "summary": "Flexible IRC and XMPP chat client sandboxed and routed via agora-ns.",
-      "category": "Network",
-      "type": "desktop",
-      "apt_packages": [
-        "smuxi-frontend-gnome"
-      ],
-      "exec": [
-        "/usr/bin/smuxi-frontend-gnome"
-      ],
-      "desktop_files": [
-        "smuxi-frontend-gnome.desktop"
-      ],
-      "icon": "smuxi-frontend-gnome",
-      "net_mode": "agora-ns",
-      "gui": true,
-      "audio": false,
       "gpu": false
     },
     "rssguard": {
@@ -2621,26 +2501,6 @@
       "audio": false,
       "gpu": false
     },
-    "bless": {
-      "name": "Bless",
-      "summary": "Full-featured offline hex editor for inspecting large binaries and blobs.",
-      "category": "Dev & Audit",
-      "type": "desktop",
-      "apt_packages": [
-        "bless"
-      ],
-      "exec": [
-        "/usr/bin/bless"
-      ],
-      "desktop_files": [
-        "bless.desktop"
-      ],
-      "icon": "bless",
-      "net_mode": "none",
-      "gui": true,
-      "audio": false,
-      "gpu": false
-    },
     "wxhexeditor": {
       "name": "wxHexEditor",
       "summary": "Offline hex editor built for huge files, firmware dumps, and disk images.",
@@ -2681,24 +2541,6 @@
       "audio": false,
       "gpu": false
     },
-    "tkdiff": {
-      "name": "TkDiff",
-      "summary": "Minimalist offline side-by-side visual diff viewer for quick audits.",
-      "category": "Dev & Audit",
-      "type": "desktop",
-      "apt_packages": [
-        "tkdiff"
-      ],
-      "exec": [
-        "/usr/bin/tkdiff"
-      ],
-      "desktop_files": [],
-      "icon": "text-x-patch",
-      "net_mode": "none",
-      "gui": true,
-      "audio": false,
-      "gpu": false
-    },
     "xxdiff": {
       "name": "xxdiff",
       "summary": "Fast offline 2-way and 3-way graphical file and directory diff tool.",
@@ -2712,26 +2554,6 @@
       ],
       "desktop_files": [],
       "icon": "text-x-patch",
-      "net_mode": "none",
-      "gui": true,
-      "audio": false,
-      "gpu": false
-    },
-    "kdbg": {
-      "name": "KDbg",
-      "summary": "Offline KDE graphical debugger frontend for GDB.",
-      "category": "Dev & Audit",
-      "type": "desktop",
-      "apt_packages": [
-        "kdbg"
-      ],
-      "exec": [
-        "/usr/bin/kdbg"
-      ],
-      "desktop_files": [
-        "kdbg.desktop"
-      ],
-      "icon": "kdbg",
       "net_mode": "none",
       "gui": true,
       "audio": false,
@@ -2830,26 +2652,6 @@
         "mypaint.desktop"
       ],
       "icon": "mypaint",
-      "net_mode": "none",
-      "gui": true,
-      "audio": false,
-      "gpu": true
-    },
-    "synfigstudio": {
-      "name": "Synfig Studio",
-      "summary": "Offline 2D vector animation studio for motion graphics.",
-      "category": "Creative",
-      "type": "desktop",
-      "apt_packages": [
-        "synfigstudio"
-      ],
-      "exec": [
-        "/usr/bin/synfigstudio"
-      ],
-      "desktop_files": [
-        "synfigstudio.desktop"
-      ],
-      "icon": "synfig_icon",
       "net_mode": "none",
       "gui": true,
       "audio": false,
@@ -2997,7 +2799,7 @@
       "type": "published-service",
       "apt_packages": [],
       "service_slug": "paste",
-      "socket_path": "/run/agora-services/paste.sock",
+      "socket_path": "/run/agora-services/paste/paste.sock",
       "systemd_unit": "agora-paste.service",
       "icon": "text-x-generic",
       "net_mode": "published-service",
@@ -3012,7 +2814,7 @@
       "type": "published-service",
       "apt_packages": [],
       "service_slug": "drop",
-      "socket_path": "/run/agora-services/drop.sock",
+      "socket_path": "/run/agora-services/drop/drop.sock",
       "systemd_unit": "agora-drop.service",
       "icon": "folder-download",
       "net_mode": "published-service",
@@ -3027,7 +2829,7 @@
       "type": "published-service",
       "apt_packages": [],
       "service_slug": "board",
-      "socket_path": "/run/agora-services/board.sock",
+      "socket_path": "/run/agora-services/board/board.sock",
       "systemd_unit": "agora-board.service",
       "icon": "internet-news-reader",
       "net_mode": "published-service",
@@ -3042,7 +2844,7 @@
       "type": "published-service",
       "apt_packages": [],
       "service_slug": "card",
-      "socket_path": "/run/agora-services/card.sock",
+      "socket_path": "/run/agora-services/card/card.sock",
       "systemd_unit": "agora-card.service",
       "icon": "contact-new",
       "net_mode": "published-service",
@@ -3057,7 +2859,7 @@
       "type": "published-service",
       "apt_packages": [],
       "service_slug": "blog",
-      "socket_path": "/run/agora-services/blog.sock",
+      "socket_path": "/run/agora-services/blog/blog.sock",
       "systemd_unit": "agora-blog.service",
       "icon": "accessories-text-editor",
       "net_mode": "published-service",
@@ -3072,7 +2874,7 @@
       "type": "published-service",
       "apt_packages": [],
       "service_slug": "gallery",
-      "socket_path": "/run/agora-services/gallery.sock",
+      "socket_path": "/run/agora-services/gallery/gallery.sock",
       "systemd_unit": "agora-gallery.service",
       "icon": "image-x-generic",
       "net_mode": "published-service",
@@ -3087,7 +2889,7 @@
       "type": "published-service",
       "apt_packages": [],
       "service_slug": "wiki",
-      "socket_path": "/run/agora-services/wiki.sock",
+      "socket_path": "/run/agora-services/wiki/wiki.sock",
       "systemd_unit": "agora-wiki.service",
       "icon": "accessories-dictionary",
       "net_mode": "published-service",
@@ -3102,7 +2904,7 @@
       "type": "published-service",
       "apt_packages": [],
       "service_slug": "poll",
-      "socket_path": "/run/agora-services/poll.sock",
+      "socket_path": "/run/agora-services/poll/poll.sock",
       "systemd_unit": "agora-poll.service",
       "icon": "view-statistics",
       "net_mode": "published-service",
@@ -3117,7 +2919,7 @@
       "type": "published-service",
       "apt_packages": [],
       "service_slug": "git",
-      "socket_path": "/run/agora-services/git.sock",
+      "socket_path": "/run/agora-services/git/git.sock",
       "systemd_unit": "agora-git.service",
       "icon": "git",
       "net_mode": "published-service",
@@ -3132,7 +2934,7 @@
       "type": "published-service",
       "apt_packages": [],
       "service_slug": "links",
-      "socket_path": "/run/agora-services/links.sock",
+      "socket_path": "/run/agora-services/links/links.sock",
       "systemd_unit": "agora-bookmarks.service",
       "icon": "user-bookmarks",
       "net_mode": "published-service",

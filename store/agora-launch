@@ -1,0 +1,740 @@
+#!/usr/bin/python3 -I
+"""
+agora-launch — Audit-friendly bubblewrap launcher for Agora-Store catalog apps.
+
+Usage:
+  agora-launch [--dry-run] [--nested-x11] [--xephyr-size WxH] <app-id> [-- <extra-args...>]
+"""
+
+from __future__ import annotations
+
+import argparse
+import ctypes
+import json
+import os
+import pwd
+import re
+import secrets
+import shlex
+import shutil
+import signal
+import stat
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+CATALOG_PATH = Path("/opt/agora/store/catalog.json")
+SANDBOX_ROOT_NAME = ".agora-sandboxes"
+SVC_BRIDGE_SOCK = Path("/run/agora/svc-bridge.sock")
+AGORA_CONNECT_BIN = "/usr/local/bin/agora-connect"
+AGORA_PUBLISH_BIN = "/usr/local/bin/agora-publish"
+BWRAP_BIN = "/usr/bin/bwrap"
+XEPHYR_BIN = "/usr/bin/Xephyr"
+
+APP_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+X11_DISPLAY_RE = re.compile(r"^:(\d+)(?:\.\d+)?$")
+WAYLAND_DISPLAY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+XEPHYR_SIZE_RE = re.compile(r"^(\d{3,4})x(\d{3,4})$")
+DEFAULT_XEPHYR_SIZE = "1280x800"
+
+
+def die(msg: str, code: int = 1) -> None:
+    print(f"agora-launch: {msg}", file=sys.stderr)
+    sys.exit(code)
+
+
+def warn(msg: str) -> None:
+    print(f"agora-launch: warning: {msg}", file=sys.stderr)
+
+
+def check_root_owned_exec(path: str, label: str, required: bool = True) -> bool:
+    p = Path(path)
+    if not p.exists():
+        if required:
+            die(f"{label} not found at {path}")
+        return False
+    try:
+        resolved = p.resolve(strict=True)
+        st = resolved.lstat()
+    except OSError as exc:
+        if required:
+            die(f"cannot stat {label} ({path}): {exc}")
+        return False
+    if not stat.S_ISREG(st.st_mode):
+        if required:
+            die(f"{label} is not a regular file: {resolved}")
+        return False
+    if st.st_uid != 0 or (st.st_mode & (stat.S_IWGRP | stat.S_IWOTH)):
+        if required:
+            die(f"refusing untrusted {label} (ownership/mode): {resolved}")
+        return False
+    if not os.access(path, os.X_OK):
+        if required:
+            die(f"{label} is not executable: {path}")
+        return False
+    return True
+
+
+def validate_runtime_dir(uid: int) -> Path:
+    rdir = Path(f"/run/user/{uid}")
+    if not rdir.exists() or rdir.is_symlink():
+        die(f"XDG runtime directory missing or symlink: {rdir}")
+    st = rdir.lstat()
+    if not stat.S_ISDIR(st.st_mode):
+        die(f"XDG runtime path is not a directory: {rdir}")
+    if st.st_uid != uid or (st.st_mode & (stat.S_IWGRP | stat.S_IWOTH)):
+        die(f"XDG runtime directory has unsafe ownership/mode: {rdir}")
+    return rdir
+
+
+def parse_xephyr_size(raw: str) -> str:
+    m = XEPHYR_SIZE_RE.fullmatch(raw.strip())
+    if not m:
+        die(f"invalid --xephyr-size {raw!r} (expected WxH, e.g. 1280x800)")
+    w, h = int(m.group(1)), int(m.group(2))
+    if not (640 <= w <= 3840 and 480 <= h <= 2160):
+        die(f"--xephyr-size out of bounds (640..3840 x 480..2160): {raw!r}")
+    return f"{w}x{h}"
+
+
+def validate_host_x11(uid: int, host_home: Path, dry_run: bool) -> tuple[str | None, Path | None, Path | None]:
+    display = os.environ.get("DISPLAY", "")
+    m = X11_DISPLAY_RE.match(display)
+    if not m:
+        if dry_run and not display:
+            warn("DISPLAY is not set; X11 socket omitted in preview")
+            return None, None, None
+        die(f"invalid or missing DISPLAY={display!r} (refusing /tmp/.X11-unix wildcard mount)")
+
+    x_sock: Path | None = Path(f"/tmp/.X11-unix/X{m.group(1)}")
+    if x_sock.exists() or x_sock.is_symlink():
+        st_x = x_sock.lstat()
+        if not stat.S_ISSOCK(st_x.st_mode):
+            die(f"X11 socket path is not a socket: {x_sock}")
+    elif dry_run:
+        warn(f"X11 socket not found: {x_sock}; omitted in preview")
+        x_sock = None
+    else:
+        die(f"X11 socket not found: {x_sock}")
+
+    xauth_host: Path | None = Path(os.environ.get("XAUTHORITY", str(host_home / ".Xauthority")))
+    if xauth_host.exists() or xauth_host.is_symlink():
+        st_a = xauth_host.lstat()
+        if stat.S_ISLNK(st_a.st_mode) or not stat.S_ISREG(st_a.st_mode):
+            die(f"XAUTHORITY must be a regular file (not symlink): {xauth_host}")
+        if st_a.st_uid != uid or (st_a.st_mode & (stat.S_IWGRP | stat.S_IWOTH)):
+            die(f"XAUTHORITY ownership/permissions are unsafe: {xauth_host}")
+    elif dry_run:
+        warn(f"XAUTHORITY cookie not found: {xauth_host}; omitted in preview")
+        xauth_host = None
+    else:
+        die(f"XAUTHORITY cookie not found: {xauth_host}")
+
+    return display, x_sock, xauth_host
+
+
+def _pack_xauth_entry(display_num: int, cookie: bytes) -> bytes:
+    def _field(data: bytes) -> bytes:
+        return struct.pack(">H", len(data)) + data
+
+    return (
+        struct.pack(">H", 0xFFFF)
+        + _field(b"")
+        + _field(str(display_num).encode("ascii"))
+        + _field(b"MIT-MAGIC-COOKIE-1")
+        + _field(cookie)
+    )
+
+
+def create_ephemeral_xauth(runtime_dir: Path, display_num: int) -> tuple[Path, Path]:
+    tmp_dir = Path(tempfile.mkdtemp(prefix="agora-xephyr-", dir=str(runtime_dir)))
+    os.chmod(tmp_dir, 0o700)
+    xauth_path = tmp_dir / "Xauthority"
+    payload = _pack_xauth_entry(display_num, secrets.token_bytes(16))
+    fd = os.open(xauth_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        view = memoryview(payload)
+        while view:
+            written = os.write(fd, view)
+            view = view[written:]
+    finally:
+        os.close(fd)
+    return tmp_dir, xauth_path
+
+
+def candidate_x11_displays(start: int = 100, end: int = 200) -> list[int]:
+    return [
+        n
+        for n in range(start, end)
+        if not os.path.lexists(f"/tmp/.X{n}-lock") and not os.path.lexists(f"/tmp/.X11-unix/X{n}")
+    ]
+
+
+def build_xephyr_argv(display_num: int, xauth_path: Path, size: str, label: str) -> list[str]:
+    clean_label = re.sub(r"[^A-Za-z0-9 ._-]+", "", label).strip()[:48] or "app"
+    return [
+        XEPHYR_BIN,
+        f":{display_num}",
+        "-auth", str(xauth_path),
+        "-screen", size,
+        "-resizeable",
+        "-nolisten", "tcp",
+        "-noreset",
+        "-br",
+        "-extension", "MIT-SHM",
+        "-title", f"Agora Nested X11 — {clean_label}",
+    ]
+
+
+def _load_libc() -> ctypes.CDLL | None:
+    try:
+        return ctypes.CDLL("libc.so.6", use_errno=True)
+    except OSError:
+        return None
+
+
+def start_nested_xephyr(
+    *,
+    uid: int,
+    user: str,
+    host_home: Path,
+    runtime_dir: Path,
+    host_display: str,
+    host_xauth: Path | None,
+    size: str,
+    label: str,
+) -> tuple[subprocess.Popen[bytes], int, Path, Path]:
+    candidates = candidate_x11_displays()
+    if not candidates:
+        die("no free display numbers available in :100-:199 for nested Xephyr")
+
+    xephyr_env = {
+        "HOME": str(host_home),
+        "USER": user,
+        "LOGNAME": user,
+        "PATH": "/usr/bin:/bin",
+        "LANG": os.environ.get("LANG", "C.UTF-8"),
+        "XDG_RUNTIME_DIR": str(runtime_dir),
+        "DISPLAY": host_display,
+    }
+    if host_xauth is not None:
+        xephyr_env["XAUTHORITY"] = str(host_xauth)
+
+    libc = _load_libc()
+    parent_pid = os.getpid()
+    preexec = None
+    if libc is not None:
+        def _bind_parent_death() -> None:
+            libc.prctl(1, signal.SIGTERM, 0, 0, 0)
+            if os.getppid() != parent_pid:
+                os._exit(1)
+
+        preexec = _bind_parent_death
+
+    last_err = ""
+    for n in candidates[:5]:
+        tmp_dir, xauth_path = create_ephemeral_xauth(runtime_dir, n)
+        argv = build_xephyr_argv(n, xauth_path, size, label)
+        err_fh = tempfile.TemporaryFile(mode="w+b")
+        proc: subprocess.Popen[bytes] | None = None
+        try:
+            proc = subprocess.Popen(
+                argv,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=err_fh,
+                env=xephyr_env,
+                shell=False,
+                preexec_fn=preexec,
+            )
+            sock_path = Path(f"/tmp/.X11-unix/X{n}")
+            deadline = time.monotonic() + 5.0
+            ready = False
+            while time.monotonic() < deadline:
+                if proc.poll() is not None:
+                    break
+                if sock_path.exists() or sock_path.is_symlink():
+                    try:
+                        st = sock_path.lstat()
+                    except OSError:
+                        st = None
+                    if st is not None and stat.S_ISSOCK(st.st_mode) and st.st_uid == uid:
+                        time.sleep(0.1)
+                        if proc.poll() is None:
+                            ready = True
+                        break
+                time.sleep(0.05)
+
+            if ready:
+                err_fh.close()
+                return proc, n, tmp_dir, xauth_path
+
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=2.0)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=1.0)
+            err_fh.seek(0)
+            last_err = err_fh.read(2048).decode("utf-8", errors="replace").strip()
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+        except Exception as exc:
+            if proc is not None and proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=1.0)
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+            last_err = str(exc)
+        finally:
+            if not err_fh.closed:
+                err_fh.close()
+
+    detail = f": {last_err}" if last_err else ""
+    die(f"failed to start nested Xephyr{detail}")
+    raise AssertionError("unreachable")
+
+
+def stop_process(proc: subprocess.Popen[bytes], wait_sec: float, privileged: bool = False) -> None:
+    if proc.poll() is not None:
+        return
+    try:
+        proc.terminate()
+    except PermissionError:
+        if privileged:
+            try:
+                proc.wait(timeout=min(wait_sec, 3.0))
+            except subprocess.TimeoutExpired:
+                warn("nested Xephyr exited; could not directly signal privileged agora-ns wrapper (app should exit on X11 disconnect)")
+        return
+    except OSError:
+        return
+    try:
+        proc.wait(timeout=wait_sec)
+    except subprocess.TimeoutExpired:
+        if privileged:
+            warn("privileged agora-ns wrapper did not exit after Xephyr closed")
+            return
+        try:
+            proc.kill()
+            proc.wait(timeout=1.0)
+        except OSError:
+            pass
+
+
+def load_verified_catalog() -> dict:
+    try:
+        st = CATALOG_PATH.lstat()
+    except FileNotFoundError:
+        die(f"catalog not found: {CATALOG_PATH}")
+
+    if not stat.S_ISREG(st.st_mode):
+        die(f"catalog is not a regular file: {CATALOG_PATH}")
+    if st.st_uid != 0:
+        die(f"refusing untrusted catalog (not owned by root): {CATALOG_PATH}")
+    if st.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+        die(f"refusing insecure catalog (group/world writable): {CATALOG_PATH}")
+
+    try:
+        data = json.loads(CATALOG_PATH.read_text(encoding="utf-8"))
+    except Exception as exc:
+        die(f"failed to parse catalog: {exc}")
+
+    if not isinstance(data, dict) or not isinstance(data.get("apps"), dict):
+        die("invalid catalog format: missing 'apps' mapping")
+    return data["apps"]
+
+
+def ensure_sandbox_home(app_id: str, host_home: Path, dry_run: bool) -> Path:
+    root = host_home / SANDBOX_ROOT_NAME
+    sandbox_home = root / app_id
+    if dry_run:
+        return sandbox_home
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    sandbox_home.mkdir(mode=0o700, parents=True, exist_ok=True)
+    for sub in (".config", ".local/share", ".cache", "Downloads"):
+        (sandbox_home / sub).mkdir(mode=0o700, parents=True, exist_ok=True)
+    return sandbox_home
+
+
+def add_usr_merge_mounts(argv: list[str]) -> None:
+    argv += ["--ro-bind", "/usr", "/usr"]
+    for path in ("/bin", "/sbin", "/lib", "/lib64", "/lib32"):
+        if os.path.islink(path):
+            argv += ["--symlink", os.readlink(path), path]
+        elif os.path.isdir(path):
+            argv += ["--ro-bind", path, path]
+
+
+def build_bwrap_argv(
+    app_id: str,
+    app: dict,
+    extra_args: list[str],
+    *,
+    dry_run: bool,
+    nested_x11: bool,
+    nested_display_num: int | None,
+    nested_xauth_path: Path | None,
+    skip_nested_check: bool,
+) -> list[str]:
+    check_root_owned_exec(BWRAP_BIN, "bubblewrap", required=True)
+
+    exec_cmd = app.get("exec")
+    if not isinstance(exec_cmd, list) or not exec_cmd or not all(isinstance(x, str) for x in exec_cmd):
+        die(f"app '{app_id}' has invalid 'exec' definition in catalog")
+    if not Path(exec_cmd[0]).is_file():
+        die(f"app '{app_id}' is not installed (missing {exec_cmd[0]})")
+
+    uid = os.getuid()
+    pw = pwd.getpwuid(uid)
+    user = pw.pw_name
+    host_home = Path(pw.pw_dir)
+    runtime_dir = f"/run/user/{uid}"
+    sandbox_home = ensure_sandbox_home(app_id, host_home, dry_run=dry_run)
+
+    net_mode = app.get("net_mode", "none")
+    gui = bool(app.get("gui", True))
+    audio = bool(app.get("audio", False))
+    gpu = bool(app.get("gpu", False))
+    allow_xwayland = bool(app.get("xwayland", False))
+
+    argv: list[str] = [
+        BWRAP_BIN,
+        "--die-with-parent",
+        "--new-session",
+        "--unshare-pid",
+        "--unshare-uts",
+        "--unshare-cgroup-try",
+        "--clearenv",
+    ]
+
+    if net_mode in ("none", "svc-bridge"):
+        argv += ["--unshare-net"]
+    elif net_mode == "agora-ns":
+        pass
+    else:
+        die(f"unsupported net_mode '{net_mode}' for bwrap execution")
+
+    display_env = os.environ.get("DISPLAY", "")
+    wayland_display = os.environ.get("WAYLAND_DISPLAY", "")
+    using_shared_x11 = gui and (not nested_x11) and (
+        (bool(display_env) and not bool(wayland_display))
+        or (bool(wayland_display) and allow_xwayland and bool(display_env))
+    )
+    if not using_shared_x11:
+        argv += ["--unshare-ipc"]
+
+    add_usr_merge_mounts(argv)
+    argv += [
+        "--ro-bind", "/etc", "/etc",
+        "--proc", "/proc",
+        "--dev", "/dev",
+        "--tmpfs", "/tmp",
+        "--tmpfs", "/run",
+        "--perms", "0700",
+        "--dir", runtime_dir,
+    ]
+
+    argv += [
+        "--bind", str(sandbox_home), str(host_home),
+        "--chdir", str(host_home),
+    ]
+
+    env_vars: dict[str, str] = {
+        "HOME": str(host_home),
+        "USER": user,
+        "LOGNAME": user,
+        "PATH": "/usr/local/bin:/usr/bin:/bin",
+        "LANG": os.environ.get("LANG", "C.UTF-8"),
+        "TERM": os.environ.get("TERM", "xterm-256color"),
+        "XDG_RUNTIME_DIR": runtime_dir,
+        "XDG_CONFIG_HOME": str(host_home / ".config"),
+        "XDG_DATA_HOME": str(host_home / ".local/share"),
+        "XDG_CACHE_HOME": str(host_home / ".cache"),
+        "XDG_CURRENT_DESKTOP": os.environ.get("XDG_CURRENT_DESKTOP", "X-Cinnamon"),
+        "GTK_THEME": os.environ.get("GTK_THEME", "Mint-Y-Dark"),
+        "DBUS_SESSION_BUS_ADDRESS": "",
+    }
+    if os.environ.get("QT_QPA_PLATFORMTHEME"):
+        env_vars["QT_QPA_PLATFORMTHEME"] = os.environ["QT_QPA_PLATFORMTHEME"]
+
+    # Read-only theme configs from host (files only)
+    for rel in (
+        ".config/gtk-3.0/settings.ini",
+        ".config/gtk-4.0/settings.ini",
+        ".config/qt5ct/qt5ct.conf",
+        ".config/qt6ct/qt6ct.conf",
+    ):
+        host_cfg = host_home / rel
+        if host_cfg.is_file():
+            argv += ["--ro-bind", str(host_cfg), str(host_home / rel)]
+
+    if net_mode == "svc-bridge":
+        if not SVC_BRIDGE_SOCK.exists():
+            die(f"svc-bridge socket missing ({SVC_BRIDGE_SOCK}); is agora-daemon running?")
+        argv += [
+            "--dir", "/run/agora",
+            "--bind", str(SVC_BRIDGE_SOCK), str(SVC_BRIDGE_SOCK),
+        ]
+
+    if gui:
+        if nested_x11:
+            assert nested_display_num is not None and nested_xauth_path is not None
+            sock_path = Path(f"/tmp/.X11-unix/X{nested_display_num}")
+            if not skip_nested_check:
+                st_x = sock_path.lstat()
+                if not stat.S_ISSOCK(st_x.st_mode) or st_x.st_uid != uid:
+                    die(f"nested Xephyr socket verification failed: {sock_path}")
+                st_a = nested_xauth_path.lstat()
+                if stat.S_ISLNK(st_a.st_mode) or not stat.S_ISREG(st_a.st_mode):
+                    die(f"nested XAUTHORITY is not a regular file: {nested_xauth_path}")
+                if st_a.st_uid != uid or (st_a.st_mode & (stat.S_IWGRP | stat.S_IWOTH)):
+                    die(f"nested XAUTHORITY ownership/mode unsafe: {nested_xauth_path}")
+            xauth_dst = f"{runtime_dir}/Xauthority"
+            argv += [
+                "--dir", "/tmp/.X11-unix",
+                "--bind", str(sock_path), str(sock_path),
+                "--ro-bind", str(nested_xauth_path), xauth_dst,
+            ]
+            env_vars["DISPLAY"] = f":{nested_display_num}"
+            env_vars["XAUTHORITY"] = xauth_dst
+            env_vars["GDK_BACKEND"] = "x11"
+            env_vars["QT_QPA_PLATFORM"] = "xcb"
+        elif wayland_display:
+            # Wayland-only by default: never leak host DISPLAY / Xwayland unless catalog opts in.
+            if not WAYLAND_DISPLAY_RE.fullmatch(wayland_display) or ".." in wayland_display:
+                die(f"invalid WAYLAND_DISPLAY={wayland_display!r}")
+            wl_sock = Path(runtime_dir) / wayland_display
+            if wl_sock.exists() or wl_sock.is_symlink():
+                st_wl = wl_sock.lstat()
+                if not stat.S_ISSOCK(st_wl.st_mode):
+                    die(f"Wayland socket path is not a socket: {wl_sock}")
+                argv += ["--bind", str(wl_sock), str(wl_sock)]
+            elif dry_run:
+                warn(f"Wayland socket not found: {wl_sock}; omitted in preview (X11 fallback stays disabled)")
+            else:
+                die(f"Wayland socket not found: {wl_sock} (refusing fallback to host X11)")
+            env_vars["WAYLAND_DISPLAY"] = wayland_display
+            env_vars["QT_QPA_PLATFORM"] = "wayland"
+
+            if allow_xwayland and display_env:
+                display, x_sock, xauth_host = validate_host_x11(uid, host_home, dry_run=dry_run)
+                if display is not None:
+                    if x_sock is not None:
+                        argv += ["--dir", "/tmp/.X11-unix", "--bind", str(x_sock), str(x_sock)]
+                    env_vars["DISPLAY"] = display
+                    if xauth_host is not None:
+                        xauth_dst = f"{runtime_dir}/Xauthority"
+                        argv += ["--ro-bind", str(xauth_host), xauth_dst]
+                        env_vars["XAUTHORITY"] = xauth_dst
+        elif display_env:
+            display, x_sock, xauth_host = validate_host_x11(uid, host_home, dry_run=dry_run)
+            if display is not None:
+                if x_sock is not None:
+                    argv += ["--dir", "/tmp/.X11-unix", "--bind", str(x_sock), str(x_sock)]
+                env_vars["DISPLAY"] = display
+                if xauth_host is not None:
+                    xauth_dst = f"{runtime_dir}/Xauthority"
+                    argv += ["--ro-bind", str(xauth_host), xauth_dst]
+                    env_vars["XAUTHORITY"] = xauth_dst
+
+    if gpu and Path("/dev/dri").is_dir():
+        argv += ["--dev-bind", "/dev/dri", "/dev/dri"]
+
+    if audio:
+        pw_sock = Path(runtime_dir) / "pipewire-0"
+        if pw_sock.exists() and stat.S_ISSOCK(pw_sock.lstat().st_mode):
+            argv += ["--bind", str(pw_sock), str(pw_sock)]
+        pa_sock = Path(runtime_dir) / "pulse" / "native"
+        if pa_sock.exists() and stat.S_ISSOCK(pa_sock.lstat().st_mode):
+            argv += [
+                "--dir", f"{runtime_dir}/pulse",
+                "--bind", str(pa_sock), str(pa_sock),
+            ]
+            env_vars["PULSE_SERVER"] = f"unix:{pa_sock}"
+
+    for key, val in env_vars.items():
+        argv += ["--setenv", key, val]
+
+    argv += ["--", *exec_cmd, *extra_args]
+    return argv
+
+
+def handle_published_service(app_id: str, app: dict, dry_run: bool) -> None:
+    slug = app.get("service_slug", app_id)
+    sock = Path(app.get("socket_path", f"/run/agora-services/{slug}.sock"))
+    if dry_run:
+        print(f"[published-service] slug={slug} socket={sock} exists={sock.exists()}")
+        return
+    if sock.exists():
+        print(f"Published service '{slug}' is active at {sock}")
+        sys.exit(0)
+    print(f"Published service '{slug}' socket not found at {sock}. Manage via {AGORA_PUBLISH_BIN} or Agora Portal > Services.")
+    sys.exit(1)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Launch an Agora-Store catalog app inside bubblewrap.")
+    parser.add_argument("--dry-run", action="store_true", help="Print the final exec argv without launching.")
+    parser.add_argument("--nested-x11", action="store_true", help="Run GUI app inside an isolated nested Xephyr display with --unshare-ipc.")
+    parser.add_argument("--xephyr-size", metavar="WxH", default=None, help=f"Nested Xephyr screen size (default: {DEFAULT_XEPHYR_SIZE}).")
+    parser.add_argument("app_id", help="Catalog application ID")
+    parser.add_argument("extra_args", nargs=argparse.REMAINDER, help="Optional extra arguments after '--'")
+    args = parser.parse_args()
+
+    if not APP_ID_RE.fullmatch(args.app_id):
+        die(f"invalid app id: {args.app_id!r}")
+
+    extra = args.extra_args
+    if extra and extra[0] == "--":
+        extra = extra[1:]
+
+    apps = load_verified_catalog()
+    app = apps.get(args.app_id)
+    if app is None:
+        die(f"unknown app id '{args.app_id}' (not in {CATALOG_PATH})")
+
+    if app.get("net_mode") == "published-service" or app.get("type") == "published-service":
+        handle_published_service(args.app_id, app, args.dry_run)
+        return
+
+    effective_nested = bool(app.get("nested_x11", False)) or args.nested_x11
+    if args.xephyr_size is not None and not effective_nested:
+        die("--xephyr-size requires --nested-x11 (or catalog nested_x11: true)")
+    if effective_nested and not bool(app.get("gui", True)):
+        die(f"app '{args.app_id}' is non-GUI (gui=false); --nested-x11 does not apply")
+
+    raw_size = args.xephyr_size or str(app.get("nested_x11_size") or DEFAULT_XEPHYR_SIZE)
+    xephyr_size = parse_xephyr_size(raw_size)
+
+    uid = os.getuid()
+    pw = pwd.getpwuid(uid)
+    user = pw.pw_name
+    host_home = Path(pw.pw_dir)
+    net_mode = app.get("net_mode", "none")
+    is_privileged_wrap = (net_mode == "agora-ns")
+
+    if is_privileged_wrap:
+        check_root_owned_exec(AGORA_CONNECT_BIN, "agora-connect", required=True)
+    if effective_nested:
+        check_root_owned_exec(XEPHYR_BIN, "Xephyr", required=not args.dry_run)
+
+    if args.dry_run:
+        preview_num: int | None = None
+        preview_xauth: Path | None = None
+        if effective_nested:
+            validate_host_x11(uid, host_home, dry_run=True)
+            cands = candidate_x11_displays()
+            preview_num = cands[0] if cands else 100
+            preview_xauth = Path(f"/run/user/{uid}/agora-xephyr-dryrun/Xauthority")
+            print(f"# xephyr: {shlex.join(build_xephyr_argv(preview_num, preview_xauth, xephyr_size, args.app_id))}")
+
+        bwrap_argv = build_bwrap_argv(
+            app_id=args.app_id,
+            app=app,
+            extra_args=extra,
+            dry_run=True,
+            nested_x11=effective_nested,
+            nested_display_num=preview_num,
+            nested_xauth_path=preview_xauth,
+            skip_nested_check=True,
+        )
+        final_argv = (
+            ["/usr/bin/sudo", "-n", AGORA_CONNECT_BIN, "store-bwrap", *bwrap_argv[1:]]
+            if is_privileged_wrap
+            else bwrap_argv
+        )
+        print(shlex.join(final_argv))
+        return
+
+    if not effective_nested:
+        bwrap_argv = build_bwrap_argv(
+            app_id=args.app_id,
+            app=app,
+            extra_args=extra,
+            dry_run=False,
+            nested_x11=False,
+            nested_display_num=None,
+            nested_xauth_path=None,
+            skip_nested_check=False,
+        )
+        final_argv = (
+            ["/usr/bin/sudo", "-n", AGORA_CONNECT_BIN, "store-bwrap", *bwrap_argv[1:]]
+            if is_privileged_wrap
+            else bwrap_argv
+        )
+        os.execv(final_argv[0], final_argv)
+
+    xephyr_proc: subprocess.Popen[bytes] | None = None
+    xauth_tmp_dir: Path | None = None
+    proc: subprocess.Popen[bytes] | None = None
+    rc = 1
+
+    def _forward_sig(signum: int, _frame: object) -> None:
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.send_signal(signum)
+            except OSError:
+                pass
+
+    try:
+        host_display, _host_sock, host_xauth = validate_host_x11(uid, host_home, dry_run=False)
+        assert host_display is not None
+        runtime_dir = validate_runtime_dir(uid)
+        xephyr_proc, nested_num, xauth_tmp_dir, nested_xauth = start_nested_xephyr(
+            uid=uid,
+            user=user,
+            host_home=host_home,
+            runtime_dir=runtime_dir,
+            host_display=host_display,
+            host_xauth=host_xauth,
+            size=xephyr_size,
+            label=args.app_id,
+        )
+
+        bwrap_argv = build_bwrap_argv(
+            app_id=args.app_id,
+            app=app,
+            extra_args=extra,
+            dry_run=False,
+            nested_x11=True,
+            nested_display_num=nested_num,
+            nested_xauth_path=nested_xauth,
+            skip_nested_check=False,
+        )
+        final_argv = (
+            ["/usr/bin/sudo", "-n", AGORA_CONNECT_BIN, "store-bwrap", *bwrap_argv[1:]]
+            if is_privileged_wrap
+            else bwrap_argv
+        )
+
+        signal.signal(signal.SIGINT, _forward_sig)
+        signal.signal(signal.SIGTERM, _forward_sig)
+
+        proc = subprocess.Popen(final_argv, shell=False)
+        while True:
+            bwrap_rc = proc.poll()
+            if bwrap_rc is not None:
+                rc = bwrap_rc
+                break
+            if xephyr_proc.poll() is not None:
+                print("agora-launch: nested Xephyr exited; stopping sandbox...", file=sys.stderr, flush=True)
+                stop_process(proc, wait_sec=5.0, privileged=is_privileged_wrap)
+                rc = proc.returncode if proc.returncode is not None else 0
+                break
+            time.sleep(0.15)
+    finally:
+        if xephyr_proc is not None:
+            stop_process(xephyr_proc, wait_sec=3.0)
+        if xauth_tmp_dir is not None and xauth_tmp_dir.exists():
+            shutil.rmtree(xauth_tmp_dir, ignore_errors=True)
+
+    if rc < 0:
+        sys.exit(128 + (-rc))
+    sys.exit(rc)
+
+
+if __name__ == "__main__":
+    main()
