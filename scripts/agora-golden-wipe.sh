@@ -123,6 +123,8 @@ echo "[2/7] Scrubbing WireGuard profiles, Wi-Fi credentials, node/.onion keys, s
 rm -rf /var/lib/agora/vpn/profiles/* /var/lib/agora/vpn/state.json
 rm -f /run/agora/vpn-active /run/agora/dhcp-resolv.conf /run/agora/svc-bridge.sock /run/agora/onions.json
 rm -rf /var/lib/agora/wifi/networks.json /var/lib/agora-wifi/*
+rm -f /var/lib/agora/card/snapshot.json /var/lib/agora/card/.snapshot.*.tmp 2>/dev/null || true
+rm -f /run/agora-services/*/*.sock 2>/dev/null || true
 rm -rf /var/lib/agora/node/*
 rm -rf /var/lib/agora/sites/* 2>/dev/null || true
 rm -rf /var/lib/agora/services/* /var/lib/agora/services.json /var/lib/agora/onions.json 2>/dev/null || true
