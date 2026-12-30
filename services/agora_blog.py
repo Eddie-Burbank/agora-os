@@ -313,7 +313,7 @@ class BlogHandler(BaseHTTPRequestHandler):
                 )
             xml = (
                 "<?xml version='1.0' encoding='utf-8'?>"
-                "<feed xmlns='[http://www.w3.org/2005/Atom](http://www.w3.org/2005/Atom)'>"
+                "<feed xmlns='http://www.w3.org/2005/Atom'>"
                 "<title>Agora Blog</title><id>agora:blog:feed</id>"
                 f"<updated>{updated}</updated>{''.join(entries)}</feed>"
             )

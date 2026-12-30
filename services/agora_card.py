@@ -1,7 +1,8 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3 -I
 """
 agora-card — Zero-JS public node landing page & service directory for Agora OS.
-Binds strictly to /run/agora-services/card.sock (zero TCP).
+Binds strictly to /run/agora-services/card/card.sock (zero TCP).
+Reads ONLY the public-safe snapshot /var/lib/agora/card/snapshot.json.
 """
 
 from __future__ import annotations
@@ -9,22 +10,25 @@ from __future__ import annotations
 import html
 import json
 import os
+import re
 import signal
 import socketserver
+import stat
 import sys
 import threading
 import urllib.parse
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
-sys.path.insert(0, "/opt/agora/daemon")
-try:
-    import agora_services as svc
-except Exception:
-    svc = None
+SOCK_PATH = Path(os.environ.get("AGORA_CARD_SOCK", "/run/agora-services/card/card.sock"))
+SNAPSHOT_PATH = Path(os.environ.get("AGORA_CARD_SNAPSHOT", "/var/lib/agora/card/snapshot.json"))
+SERVICES_SOCK_DIR = Path("/run/agora-services")
+SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,47}$")
 
-SOCK_PATH = Path(os.environ.get("AGORA_CARD_SOCK", "/run/agora-services/card.sock"))
-PROFILE_PATH = Path("/var/lib/agora/node/profile.json")
+BUILTIN_SLUGS = frozenset({
+    "paste", "drop", "board", "card", "blog",
+    "gallery", "wiki", "poll", "git", "links",
+})
 
 CSS = """
 body { background:#121212; color:#e0e0e0; font-family:'Liberation Sans',sans-serif; margin:0; padding:24px; }
@@ -47,27 +51,52 @@ a:hover { text-decoration:underline; }
 """
 
 
-def _load_profile() -> dict:
-    defaults = {"username": "agora", "bio": "Independent Agora OS peer node.", "node_online": True}
+def _is_service_live(slug: str) -> bool:
+    if not SLUG_RE.fullmatch(slug):
+        return False
+    sock = (SERVICES_SOCK_DIR / slug / f"{slug}.sock") if slug in BUILTIN_SLUGS else (SERVICES_SOCK_DIR / f"{slug}.sock")
     try:
-        if PROFILE_PATH.is_file():
-            raw = json.loads(PROFILE_PATH.read_text(encoding="utf-8"))
-            if isinstance(raw, dict):
-                defaults["username"] = str(raw.get("username") or "agora").strip() or "agora"
-                defaults["bio"] = str(raw.get("bio") or "").strip() or defaults["bio"]
-                defaults["node_online"] = bool(raw.get("node_online", True))
+        st = os.lstat(sock)
+        return stat.S_ISSOCK(st.st_mode)
+    except OSError:
+        return False
+
+
+def _load_snapshot() -> tuple[dict, list[dict]]:
+    prof = {"username": "agora", "bio": "Independent Agora OS peer node.", "node_online": True}
+    services: list[dict] = []
+    try:
+        st = os.lstat(SNAPSHOT_PATH)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > 256 * 1024:
+            return prof, services
+        raw = json.loads(SNAPSHOT_PATH.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            return prof, services
+        prof["username"] = str(raw.get("username") or "agora").strip() or "agora"
+        prof["bio"] = str(raw.get("bio") or "").strip() or prof["bio"]
+        prof["node_online"] = bool(raw.get("node_online", True))
+        raw_svcs = raw.get("services")
+        if isinstance(raw_svcs, list):
+            for entry in raw_svcs:
+                if not isinstance(entry, dict):
+                    continue
+                slug = str(entry.get("slug") or "").strip().lower()
+                if not SLUG_RE.fullmatch(slug):
+                    continue
+                if not bool(entry.get("enabled", True)) or not bool(entry.get("quic_enabled", True)):
+                    continue
+                services.append({
+                    "slug": slug,
+                    "title": str(entry.get("title") or slug),
+                    "description": str(entry.get("description") or ""),
+                    "quic_enabled": True,
+                    "onion_enabled": bool(entry.get("onion_enabled", False)),
+                    "onion_address": str(entry.get("onion_address") or ""),
+                    "live": _is_service_live(slug),
+                })
     except Exception:
         pass
-    return defaults
-
-
-def _load_public_services() -> list[dict]:
-    if svc is None:
-        return []
-    try:
-        return svc.list_services(public_only=True)
-    except Exception:
-        return []
+    return prof, services
 
 
 def _page(title: str, body: str) -> bytes:
@@ -90,7 +119,7 @@ class UnixHTTPServer(socketserver.ThreadingUnixStreamServer):
 
 
 class CardHandler(BaseHTTPRequestHandler):
-    server_version = "AgoraCard/1.0"
+    server_version = "AgoraCard/1.1"
     sys_version = ""
 
     def log_message(self, fmt: str, *args) -> None:
@@ -114,25 +143,23 @@ class CardHandler(BaseHTTPRequestHandler):
             self._send_bytes(404, _page("Not Found", "<div class='card'><b>404</b> — Unknown path.</div>"))
             return
 
-        prof = _load_profile()
-        services = _load_public_services()
+        prof, services = _load_snapshot()
         username = prof["username"]
 
         if services:
             rows = []
             for item in services:
-                slug = str(item.get("slug", ""))
-                title = str(item.get("title") or slug)
-                desc = str(item.get("description") or "")
-                live = bool(item.get("live"))
-                quic_on = bool(item.get("quic_enabled", True))
-                onion_on = bool(item.get("onion_enabled", False))
-                onion_addr = str(item.get("onion_address") or "")
+                slug = item["slug"]
+                title = item["title"]
+                desc = item["description"]
+                live = item["live"]
+                onion_on = item["onion_enabled"]
+                onion_addr = item["onion_address"]
 
-                badges = []
-                badges.append("<span class='badge'>LIVE</span>" if live else "<span class='badge-off'>OFFLINE</span>")
-                if quic_on:
-                    badges.append("<span class='badge'>QUIC</span>")
+                badges = [
+                    "<span class='badge'>LIVE</span>" if live else "<span class='badge-off'>OFFLINE</span>",
+                    "<span class='badge'>QUIC</span>",
+                ]
                 if onion_on:
                     badges.append("<span class='badge-warn'>.ONION</span>")
 
@@ -172,7 +199,8 @@ class CardHandler(BaseHTTPRequestHandler):
 
 
 def main() -> None:
-    SOCK_PATH.parent.mkdir(parents=True, exist_ok=True)
+    if SOCK_PATH.is_symlink():
+        raise SystemExit(f"[agora-card] Refusing symlink socket path: {SOCK_PATH}")
     if SOCK_PATH.exists():
         SOCK_PATH.unlink()
 
@@ -185,7 +213,7 @@ def main() -> None:
     signal.signal(signal.SIGTERM, _shutdown)
     signal.signal(signal.SIGINT, _shutdown)
 
-    sys.stderr.write(f"[agora-card] Listening on {SOCK_PATH}\n")
+    sys.stderr.write(f"[agora-card] Listening on {SOCK_PATH} (snapshot={SNAPSHOT_PATH})\n")
     try:
         httpd.serve_forever()
     finally:
