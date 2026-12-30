@@ -5,6 +5,7 @@ import json
 import mimetypes
 import os
 import sys
+import tempfile
 import time
 import traceback
 from pathlib import Path
@@ -18,8 +19,10 @@ from mail import agora_mail  # noqa: E402
 from chat import agora_chat  # noqa: E402
 from sites import agora_sites  # noqa: E402
 import agora_services  # noqa: E402
+import agora_discovery  # noqa: E402
 
 CHAT_MGR = agora_chat.ChatManager()
+DISC_MGR = agora_discovery.DiscoveryManager()
 
 
 def _current_ticket(endpoint) -> str:
@@ -89,6 +92,10 @@ PUBLIC_DIR = Path("/var/lib/agora/public").resolve()
 NODE_DIR = Path("/var/lib/agora/node")
 KEY_PATH = NODE_DIR / "secret.key"
 PROFILE_PATH = NODE_DIR / "profile.json"
+CARD_PUBLIC_DIR = Path("/var/lib/agora/card")
+CARD_SNAPSHOT_PATH = CARD_PUBLIC_DIR / "snapshot.json"
+_CARD_MTIME_SIG: tuple | None = None
+_CARD_WARNED: bool = False
 
 ALPN = b"agora/1"
 MAX_RESPONSE_BYTES = 10 * 1024 * 1024  # 10 MB cap per request
@@ -145,9 +152,111 @@ def load_node_profile() -> dict:
     return defaults
 
 
+
+def _sign_bundle_manifest(sk_bytes: bytes, endpoint_id: str, manifest_b64: str) -> dict:
+    """Sign a canonical agorapkg-v1 manifest with strict domain separation."""
+    if len(sk_bytes) != 32:
+        raise ValueError("Node secret.key is invalid length")
+    if not isinstance(manifest_b64, str) or len(manifest_b64) > 1_400_000:
+        raise ValueError("Invalid or oversized manifest_b64")
+    raw = base64.b64decode(manifest_b64, validate=True)
+    if not raw or len(raw) > 1_048_576:
+        raise ValueError("Decoded manifest exceeds 1 MiB cap")
+
+    def _no_dups(pairs):
+        out = {}
+        for k, v in pairs:
+            if k in out:
+                raise ValueError(f"Duplicate JSON key: {k!r}")
+            out[k] = v
+        return out
+
+    manifest = json.loads(raw.decode("utf-8"), object_pairs_hook=_no_dups)
+    canonical = json.dumps(manifest, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
+    if raw != canonical:
+        raise ValueError("Manifest bytes must be canonical JSON")
+    if manifest.get("format") != "agorapkg-v1" or manifest.get("version") != 1:
+        raise ValueError("Unsupported bundle format or version")
+    if manifest.get("kind") not in ("blog", "card", "site", "drop-outbox"):
+        raise ValueError("Unsupported bundle kind")
+    if manifest.get("signer_pubkey") != endpoint_id:
+        raise ValueError("signer_pubkey must match this node's endpoint_id")
+
+    signing_msg = b"AGORA-BUNDLE-v1\x00" + canonical
+    try:
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        sig = Ed25519PrivateKey.from_private_bytes(sk_bytes).sign(signing_msg)
+    except ImportError:
+        from nacl.signing import SigningKey
+        sig = SigningKey(sk_bytes).sign(signing_msg).signature
+
+    return {
+        "ok": True,
+        "signer_pubkey": endpoint_id,
+        "signature_b64": base64.b64encode(sig).decode("ascii"),
+    }
+
+
 def save_node_profile(profile: dict):
     NODE_DIR.mkdir(parents=True, exist_ok=True)
     PROFILE_PATH.write_text(json.dumps(profile, indent=2), encoding="utf-8")
+
+
+def _card_source_sig() -> tuple:
+    parts = []
+    for p in (PROFILE_PATH, agora_services.SERVICES_DB_PATH, agora_services.ONIONS_MAP_PATH):
+        try:
+            st = p.stat()
+            parts.append((st.st_mtime_ns, st.st_size))
+        except OSError:
+            parts.append((0, 0))
+    return tuple(parts)
+
+
+def sync_card_snapshot(*, force: bool = False) -> None:
+    global _CARD_MTIME_SIG, _CARD_WARNED
+    sig = _card_source_sig()
+    if not force and sig == _CARD_MTIME_SIG:
+        return
+    if not CARD_PUBLIC_DIR.is_dir():
+        return
+    try:
+        prof = load_node_profile()
+        svcs = agora_services.list_services(public_only=True)
+        payload = json.dumps({
+            "version": 1,
+            "username": prof["username"],
+            "bio": prof["bio"],
+            "node_online": prof["node_online"],
+            "services": [{k: v for k, v in item.items() if k != "live"} for item in svcs],
+            "updated_at": int(time.time()),
+        }, indent=2, sort_keys=True) + "\n"
+        fd, tmp_name = tempfile.mkstemp(prefix=".snapshot.", suffix=".tmp", dir=str(CARD_PUBLIC_DIR))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(payload)
+                f.flush()
+                os.fsync(f.fileno())
+            os.chmod(tmp_name, 0o640)
+            os.replace(tmp_name, CARD_SNAPSHOT_PATH)
+        except Exception:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+            raise
+        _CARD_MTIME_SIG = sig
+        _CARD_WARNED = False
+    except Exception as exc:
+        if not _CARD_WARNED:
+            print(f"[agora-daemon] Failed to update {CARD_SNAPSHOT_PATH}: {exc!r}", file=sys.stderr, flush=True)
+            _CARD_WARNED = True
+
+
+async def card_snapshot_loop(endpoint: iroh.Endpoint):
+    while not endpoint.is_closed():
+        sync_card_snapshot()
+        await asyncio.sleep(5)
 
 
 def _read_avatar_payload(profile: dict) -> tuple[str, str]:
@@ -498,6 +607,37 @@ def process_local_request(
             "services": agora_services.list_services(public_only=is_remote),
         }
 
+    if cmd == "disc_announce":
+        if not DISC_MGR.is_active():
+            return {"ok": False, "error": "Discovery disabled"}
+        if is_remote and remote_id and agora_index.get_block_scope(remote_id) in ("all", "comms"):
+            return {"ok": False, "error": "Comms blocked by host"}
+        try:
+            return DISC_MGR.ingest_announcement(
+                req.get("packet"),
+                source_key=f"quic:{remote_id or 'local'}",
+                source_kind="quic",
+                blocked_ids=_blocked_comms_ids(),
+                own_endpoint_id=endpoint_id,
+                verify_ticket_fn=agora_discovery.extract_ticket_endpoint_id,
+            )
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+    if cmd == "disc_directory":
+        if not DISC_MGR.is_active():
+            return {"ok": False, "error": "Discovery disabled"}
+        if is_remote and remote_id and agora_index.get_block_scope(remote_id) in ("all", "comms"):
+            return {"ok": False, "error": "Comms blocked by host"}
+        if is_remote and not DISC_MGR.allow_query(f"q:{remote_id}"):
+            return {"ok": False, "error": "Rate limit exceeded"}
+        blocked = _blocked_comms_ids()
+        lim = max(1, min(int(req.get("limit", 40)), 60))
+        return {
+            "ok": True,
+            "packets": DISC_MGR.list_entries(blocked_ids=blocked, include_packets=True, limit=lim),
+        }
+
     return {"ok": False, "error": f"Unknown peer command: {cmd}"}
 
 
@@ -812,6 +952,7 @@ async def handle_unix_client(
                 (NODE_DIR / dest_name).write_bytes(raw_av)
                 prof["avatar_file"] = dest_name
             save_node_profile(prof)
+            sync_card_snapshot(force=True)
             agora_index.update_peer_metadata(my_id, ticket=my_ticket, handle=prof["username"], bio=prof["bio"])
             resp = {"ok": True, **build_profile_payload(my_id, include_avatar=True)}
         elif cmd == "set_presence":
@@ -821,6 +962,7 @@ async def handle_unix_client(
             if "chat_online" in req:
                 prof["chat_online"] = bool(req["chat_online"])
             save_node_profile(prof)
+            sync_card_snapshot(force=True)
             resp = {
                 "ok": True,
                 "node_online": prof["node_online"],
@@ -1312,6 +1454,24 @@ async def handle_unix_client(
                 resp = {"ok": False, "error": "Missing ticket"}
             else:
                 resp = await query_peer(endpoint, ticket_str, {"cmd": "services_list"})
+        elif cmd == "bundle_sign":
+            resp = _sign_bundle_manifest(KEY_PATH.read_bytes(), my_id, str(req.get("manifest_b64") or ""))
+        elif cmd == "disc_status":
+            resp = DISC_MGR.get_status(node_online=load_node_profile()["node_online"], blocked_ids=_blocked_comms_ids())
+        elif cmd == "disc_set":
+            try:
+                resp = DISC_MGR.set_config(req.get("patch") if isinstance(req.get("patch"), dict) else req)
+            except Exception as exc:
+                resp = {"ok": False, "error": str(exc)}
+        elif cmd == "disc_set_private":
+            resp = DISC_MGR.set_private_client(bool(req.get("private_client", False)))
+        elif cmd == "disc_list":
+            resp = {
+                "ok": True,
+                "entries": DISC_MGR.list_entries(blocked_ids=_blocked_comms_ids(), limit=int(req.get("limit", 100))),
+            }
+        elif cmd == "disc_sync":
+            resp = await _run_discovery_sync(endpoint, my_id, force_udp=True)
         else:
             resp = {"ok": False, "error": f"Unknown command: {cmd}"}
         writer.write((json.dumps(resp) + "\n").encode("utf-8"))
@@ -1325,6 +1485,117 @@ async def handle_unix_client(
         writer.close()
         await writer.wait_closed()
 
+
+
+
+def _build_local_disc_packet(endpoint_id: str, ticket: str) -> dict | None:
+    prof = load_node_profile()
+    if not DISC_MGR.is_active() or not prof["node_online"]:
+        return None
+    svcs = [s["slug"] for s in agora_services.list_services(public_only=True)][:16]
+    return agora_discovery.sign_card_announcement(
+        KEY_PATH.read_bytes(),
+        endpoint_id=endpoint_id,
+        ticket=ticket,
+        username=prof["username"],
+        bio=prof["bio"],
+        public_services=svcs,
+        seq=DISC_MGR.next_seq(),
+    )
+
+
+async def _run_discovery_sync(endpoint: iroh.Endpoint, endpoint_id: str, *, force_udp: bool = False) -> dict:
+    if not DISC_MGR.is_active():
+        return {"ok": False, "error": "Discovery is disabled (or locked off in Private Client mode)"}
+    my_ticket = _current_ticket(endpoint)
+    blocked = _blocked_comms_ids()
+    self_pkt = _build_local_disc_packet(endpoint_id, my_ticket)
+    added = 0
+
+    # 1. LAN multicast inside agora-ns
+    if DISC_MGR.is_lan_active():
+        added += DISC_MGR.poll_lan(
+            self_packet=self_pkt,
+            own_endpoint_id=endpoint_id,
+            blocked_ids=blocked,
+            force_send=force_udp,
+            verify_ticket_fn=agora_discovery.extract_ticket_endpoint_id,
+        )
+
+    # 2. Signed agora/1 PEX gossip with bootstrap + cached peers
+    targets = DISC_MGR.get_sync_targets(blocked_ids=blocked, max_targets=8)
+    for raw_target in targets:
+        resolved = agora_index.resolve_peer(raw_target)
+        ticket_str = resolved["ticket"] if resolved and resolved.get("ticket") else raw_target
+        if not ticket_str or ticket_str == my_ticket:
+            continue
+        if resolved and resolved.get("endpoint_id") in blocked:
+            continue
+        try:
+            if self_pkt is not None:
+                await asyncio.wait_for(
+                    query_peer(endpoint, ticket_str, {"cmd": "disc_announce", "packet": self_pkt}),
+                    timeout=6.0,
+                )
+            dir_resp = await asyncio.wait_for(
+                query_peer(endpoint, ticket_str, {"cmd": "disc_directory", "limit": 40}),
+                timeout=6.0,
+            )
+            if dir_resp.get("ok") and isinstance(dir_resp.get("packets"), list):
+                for pkt in dir_resp["packets"][:40]:
+                    ir = DISC_MGR.ingest_announcement(
+                        pkt,
+                        source_key=f"pex:{ticket_str[:24]}",
+                        source_kind="quic",
+                        blocked_ids=blocked,
+                        own_endpoint_id=endpoint_id,
+                        verify_ticket_fn=agora_discovery.extract_ticket_endpoint_id,
+                    )
+                    if ir.get("ok") and not ir.get("ignored"):
+                        added += 1
+        except Exception:
+            continue
+
+    # 3. Optional BEP-5 Mainline DHT cycle in worker thread
+    if DISC_MGR.is_dht_active():
+        added += await asyncio.to_thread(
+            DISC_MGR.run_dht_cycle_blocking,
+            self_packet=self_pkt,
+            own_endpoint_id=endpoint_id,
+            blocked_ids=blocked,
+            verify_ticket_fn=agora_discovery.extract_ticket_endpoint_id,
+        )
+
+    DISC_MGR.mark_sync()
+    return {"ok": True, "added": added, "cached_count": len(DISC_MGR.list_entries(blocked_ids=blocked))}
+
+
+async def discovery_loop(endpoint: iroh.Endpoint, endpoint_id: str):
+    last_gossip = 0.0
+    while not endpoint.is_closed():
+        await asyncio.sleep(1.0)
+        if not DISC_MGR.is_active():
+            DISC_MGR.poll_lan(self_packet=None, own_endpoint_id=endpoint_id, blocked_ids=set())
+            continue
+        blocked = _blocked_comms_ids()
+        if DISC_MGR.is_lan_active():
+            self_pkt = _build_local_disc_packet(endpoint_id, _current_ticket(endpoint))
+            DISC_MGR.poll_lan(
+                self_packet=self_pkt,
+                own_endpoint_id=endpoint_id,
+                blocked_ids=blocked,
+                force_send=False,
+                verify_ticket_fn=agora_discovery.extract_ticket_endpoint_id,
+            )
+        st = DISC_MGR.get_status(node_online=load_node_profile()["node_online"], blocked_ids=blocked)
+        interval = float(st["announce_interval_sec"])
+        now = time.monotonic()
+        if (now - last_gossip) >= interval:
+            last_gossip = now
+            try:
+                await _run_discovery_sync(endpoint, endpoint_id, force_udp=False)
+            except Exception:
+                pass
 
 
 async def chat_sync_loop(endpoint: iroh.Endpoint):
@@ -1371,6 +1642,8 @@ async def main():
     agora_mail.init_db()
     agora_sites.init_storage()
     agora_services.init_storage()
+    DISC_MGR.init_storage()
+    sync_card_snapshot(force=True)
     sk = load_or_create_key()
     prof = load_node_profile()
 
@@ -1410,6 +1683,8 @@ async def main():
     p2p_task = asyncio.create_task(accept_loop(endpoint, my_id))
     mail_task = asyncio.create_task(outbox_delivery_loop(endpoint))
     chat_task = asyncio.create_task(chat_sync_loop(endpoint))
+    card_task = asyncio.create_task(card_snapshot_loop(endpoint))
+    disc_task = asyncio.create_task(discovery_loop(endpoint, my_id))
     async with server, svc_bridge:
         await asyncio.gather(
             server.serve_forever(),
@@ -1417,6 +1692,8 @@ async def main():
             p2p_task,
             mail_task,
             chat_task,
+            card_task,
+            disc_task,
         )
 
 

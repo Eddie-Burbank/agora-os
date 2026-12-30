@@ -6,8 +6,11 @@ import asyncio
 import inspect
 import json
 import os
+import pwd
 import re
+import socket
 import stat
+import struct
 import sys
 import tempfile
 import time
@@ -31,6 +34,21 @@ MAX_HANDSHAKE_BYTES = 2048
 CHUNK_SIZE = 65536
 IDLE_TIMEOUT = 300.0
 
+# Built-in Python services run under isolated system users inside dedicated
+# 2750 <user>:agora-svc subdirectories to block socket squatting and sibling access.
+BUILTIN_SERVICE_USERS: dict[str, str] = {
+    "paste": "agora-svc-paste",
+    "drop": "agora-svc-drop",
+    "board": "agora-svc-board",
+    "card": "agora-svc-card",
+    "blog": "agora-svc-blog",
+    "gallery": "agora-svc-gallery",
+    "wiki": "agora-svc-wiki",
+    "poll": "agora-svc-poll",
+    "git": "agora-svc-git",
+    "links": "agora-svc-links",
+}
+
 
 def validate_slug(slug: str) -> str:
     clean = (slug or "").strip().lower()
@@ -42,18 +60,79 @@ def validate_slug(slug: str) -> str:
 
 
 def expected_socket_path(slug: str) -> Path:
-    return SERVICES_SOCK_DIR / f"{validate_slug(slug)}.sock"
+    clean = validate_slug(slug)
+    if clean in BUILTIN_SERVICE_USERS:
+        return SERVICES_SOCK_DIR / clean / f"{clean}.sock"
+    return SERVICES_SOCK_DIR / f"{clean}.sock"
 
 
-def resolve_service_socket(slug: str, raw_sock: str | None = None) -> Path:
-    """Validate that a service socket stays strictly inside /run/agora-services without symlink escape."""
+def expected_owner_uid(slug: str, entry: dict | None = None) -> int | None:
+    clean = validate_slug(slug)
+    username = BUILTIN_SERVICE_USERS.get(clean)
+    if username is None and isinstance(entry, dict):
+        raw_user = entry.get("owner_user")
+        if isinstance(raw_user, str) and raw_user.strip():
+            username = raw_user.strip()
+    if not username:
+        return None
+    try:
+        return pwd.getpwnam(username).pw_uid
+    except KeyError as exc:
+        raise PermissionError(f"Required system user '{username}' is missing for service '{clean}'") from exc
+
+
+def _check_service_subdir(subdir: Path, owner_uid: int | None) -> None:
+    st_dir = os.lstat(subdir)
+    if stat.S_ISLNK(st_dir.st_mode) or not stat.S_ISDIR(st_dir.st_mode):
+        raise ValueError(f"Service socket directory is invalid or symlink: {subdir}")
+    if st_dir.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+        raise PermissionError(f"Service socket directory is group/world writable: {subdir}")
+    if owner_uid is not None and st_dir.st_uid != owner_uid:
+        raise PermissionError(f"Service socket directory owner mismatch for {subdir}")
+
+
+def resolve_service_socket(slug: str, raw_sock: str | None = None, *, entry: dict | None = None) -> Path:
+    """Validate socket path, anti-symlink rules, and (for built-ins) subdir ownership."""
     clean_slug = validate_slug(slug)
-    candidate = Path(raw_sock) if raw_sock else expected_socket_path(clean_slug)
-    if candidate.parent != SERVICES_SOCK_DIR or candidate.name != f"{clean_slug}.sock":
-        raise ValueError(f"Socket path must be {expected_socket_path(clean_slug)}")
+    sub_sock = SERVICES_SOCK_DIR / clean_slug / f"{clean_slug}.sock"
+    flat_sock = SERVICES_SOCK_DIR / f"{clean_slug}.sock"
+    owner_uid = expected_owner_uid(clean_slug, entry)
+
+    if clean_slug in BUILTIN_SERVICE_USERS:
+        candidate = Path(raw_sock) if raw_sock else sub_sock
+        if candidate != sub_sock:
+            raise ValueError(f"Built-in service '{clean_slug}' socket path must be {sub_sock}")
+        _check_service_subdir(sub_sock.parent, owner_uid)
+    else:
+        candidate = Path(raw_sock) if raw_sock else flat_sock
+        if candidate not in (flat_sock, sub_sock):
+            raise ValueError(f"Socket path must be {flat_sock} (or {sub_sock})")
+        if candidate == sub_sock:
+            _check_service_subdir(sub_sock.parent, owner_uid)
+
     if candidate.is_symlink():
         raise ValueError("Symlinks are not permitted in /run/agora-services")
+    try:
+        st_sock = os.lstat(candidate)
+        if not stat.S_ISSOCK(st_sock.st_mode):
+            raise ValueError(f"Path is not a Unix socket: {candidate}")
+        if owner_uid is not None and st_sock.st_uid != owner_uid:
+            raise PermissionError(f"Socket owner UID mismatch for '{clean_slug}'")
+    except FileNotFoundError:
+        pass
     return candidate
+
+
+def _verify_peer_uid(writer: asyncio.StreamWriter, expected_uid: int | None) -> None:
+    if expected_uid is None:
+        return
+    sock = writer.get_extra_info("socket")
+    if sock is None:
+        raise PermissionError("Cannot inspect Unix socket peer credentials")
+    creds = sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3I"))
+    _pid, peer_uid, _gid = struct.unpack("3I", creds)
+    if peer_uid != expected_uid:
+        raise PermissionError(f"Socket peer UID mismatch (got {peer_uid}, expected {expected_uid})")
 
 
 def _extract_addr_id(addr, fallback: str = "") -> str:
@@ -299,7 +378,8 @@ async def _handle_inbound_service_stream(
                 await send.finish()
                 return
 
-            sock_path = resolve_service_socket(slug, entry.get("socket"))
+            owner_uid = expected_owner_uid(slug, entry)
+            sock_path = resolve_service_socket(slug, entry.get("socket"), entry=entry)
             if not is_socket_live(sock_path):
                 await send.write_all(b'{"ok":false,"error":"service_offline"}\n')
                 await send.finish()
@@ -309,6 +389,12 @@ async def _handle_inbound_service_stream(
                 asyncio.open_unix_connection(str(sock_path)),
                 timeout=5.0,
             )
+            try:
+                _verify_peer_uid(writer, owner_uid)
+            except Exception:
+                writer.close()
+                await writer.wait_closed()
+                raise
             await send.write_all(b'{"ok":true}\n')
             await _splice_unix_and_quic(reader, writer, recv, send, initial_from_quic=remainder)
         except Exception as e:
@@ -489,13 +575,20 @@ async def handle_bridge_client(
                 await writer.drain()
                 writer.close()
                 return
-            sock_path = resolve_service_socket(slug, entry.get("socket"))
+            owner_uid = expected_owner_uid(slug, entry)
+            sock_path = resolve_service_socket(slug, entry.get("socket"), entry=entry)
             if not is_socket_live(sock_path):
                 writer.write(b'{"ok":false,"error":"service_offline"}\n')
                 await writer.drain()
                 writer.close()
                 return
             up_r, up_w = await asyncio.wait_for(asyncio.open_unix_connection(str(sock_path)), timeout=5.0)
+            try:
+                _verify_peer_uid(up_w, owner_uid)
+            except Exception:
+                up_w.close()
+                await up_w.wait_closed()
+                raise
             writer.write(b'{"ok":true}\n')
             await writer.drain()
             await _splice_two_unix(reader, writer, up_r, up_w)
