@@ -5,8 +5,6 @@
 ---
 
 > **Agora OS `v0.05` — Major Security Release & Shift to Stable Testing**
-> 
-> ## TO BE UPLOADED WITHIN THE NEXT 24 HOURS
 >
 > With the release of **`v0.05`**, Agora OS is taking a major step forward in security and hardening—headlined by upgrading **`iroh` to `v2.0` (bringing Post-Quantum Resistant Encryption)** alongside a wave of core security fixes across the stack.
 >
@@ -18,21 +16,69 @@
 
 ---
 
+Agora OS is a sovereign, privacy-focused, Debian-based Linux operating system designed around a simple premise: the internet should live on people's desks, not inside corporate data centers. Built on a lean Debian 13 (Trixie) base with a `trixie-backports` hardware-enablement kernel and the Cinnamon desktop, Agora OS pairs **strict multi-layer host-level network isolation** with a native, tracker-free, cryptographically authenticated peer-to-peer ecosystem—featuring a **general-purpose, air-gapped Service Publisher** with **Tor v3 `.onion` mirroring**, **11 zero-TCP Published Services** (isolated under dedicated `agora-svc-*` system users and anti-squat socket subdirectories), a **Portal GUI for Published Services**, a standalone **`bubblewrap`-sandboxed `Agora-Store` with 150 curated desktop applications**, an **offline-first local AI assistant & voice stack (`agora-llm.service`) with local Unix-socket SearXNG search**, an **offline `bubblewrap`-isolated Native Wine Runner (`agora-wine`)** with optional nested **`Xephyr`** and curated JSON compatibility recipes, **one-command `agora-audit`**, **Portal Atom/RSS feed subscriptions**, **signed offline `.agorapkg` sneakernet bundles**, and **opt-in decentralized `agora-card` discovery**.
+
+> **Latest Release — Agora OS `v0.05` (Pre-ISO Hardening Release)**
+>
+> **What's New in `v0.05` (Tracks 1–9):**
+> 1. **Nested `Xephyr` (`--nested-x11`) & Wayland Guard (`agora-wine`, `agora-launch`):** Optional isolated X11 display backed by `/usr/bin/Xephyr` (`:100`–`:199`, `-nolisten tcp`, `-noreset`, `-br`, `-extension MIT-SHM`, `PR_SET_PDEATHSIG`, ephemeral `0600` `FamilyWild` `MIT-MAGIC-COOKIE-1` cookie in `/run/user/<uid>/agora-xephyr-*`, `--unshare-ipc`), plus a dynamic display selector in `agora-wine-gui` and hardened `WAYLAND_DISPLAY` handling in `agora-launch` (omitting X11 sockets unless `"xwayland": true` and failing closed on malformed `DISPLAY`).
+> 2. **Per-Service Isolation Off `agora-net` & Anti-Squat Sockets (Track 2):** All 10 built-in Python Published Services now run under dedicated non-login `agora-svc-<slug>` system users (excluded from group `agora`), `RestrictAddressFamilies=AF_UNIX`, `RestrictNamespaces=yes`, full `InaccessiblePaths=` isolation, persistent `2750` `/run/agora-services/<slug>/<slug>.sock` subdirectories, and `SO_PEERCRED` verification inside `agora_services.py`. `agora-card` reads a public-only `/var/lib/agora/card/snapshot.json` written atomically by `agora-daemon`, and `agora-onion.service` no longer holds write access to `/run/agora-services`.
+> 3. **One-Command `agora-audit` CLI & Portal Audit Dialog (Track 3):** Read-only security self-check tool (`/usr/local/bin/agora-audit`, `--json` / `--no-color` / `--strict`) plus **Node → Security Audit...** (`portal/audit_dialog.py`, `org.agora.audit.policy`) verifying firewall cages, sysctls, TCP listeners, `catalog.json`, `agora-daemon` exposure/`secret.key`, Track 2 isolation, Wine `dosdevices/z:` hygiene, and `iroh` version.
+> 4. **Post-Quantum Transport Upgrade (`iroh` `2.0.0` / Rust `1.7.0`, Track 4):** Upgraded `/opt/agora/venv` to PyPI `iroh==2.0.0` bundling Rust `iroh 1.7.0` with hybrid post-quantum `X25519MLKEM768` (`ml-kem`) TLS key exchange and `noq`.
+> 5. **Curated Wine JSON Compatibility Recipes (`wine-recipes.json`, Track 5):** Root-owned text-only allowlist (`/opt/agora/sandbox/wine-recipes.json`, `0644`, 8 presets) with `--recipe <id>`, `--list-recipes [--json]`, strict schema/env validation (protecting `mscoree`, `mshtml`, `winemenubuilder(.exe)`), and a preset selector inside `agora-wine-gui`.
+> 6. **Portal Atom/RSS Feed Subscriptions (`Feeds` Tab, Track 6):** Located directly beside **P2P Mail** with `#3b82f6` unread badge. Polls subscribed peer feeds strictly over `/run/agora/svc-bridge.sock` (`agora/svc/1`), parses XML via hardened stdlib `xml.parsers.expat` (DTD/XXE/CVE-2026-4224 mitigations), strips HTML to plain text, blocks `agora://ui/` links, and honors `all`/`comms` blocklists plus `Offline` and `Private Client` modes.
+> 7. **Signed Offline Sneakernet Bundles (`.agorapkg`, Track 7):** Deterministic gzip-tar (`agorapkg-v1`) CLI (`/usr/local/bin/agora-bundle {export|verify|import}`) and **Node → Offline Bundles (.agorapkg)...** dialog using domain-separated Ed25519 signatures (`AGORA-BUNDLE-v1\x00` via `agora-daemon`'s `bundle_sign` RPC), strict tar/gzip/SVG/magic-byte validation, and zero auto-execution.
+> 8. **Opt-In Decentralized `agora-card` Discovery (Track 8):** Strictly OFF by default and hard-locked OFF in `Private Client` mode (**Node → Node Discovery...**). Uses `agora-disc-v1` Ed25519-signed announcements (`AGORA-DISC-v1\x00`, excluding `.onion` addresses) over `agora/1` PEX gossip, optional LAN multicast (`239.255.77.88:44788`), and optional BEP-5 Mainline DHT.
+> 9. **Local AI Assistant, Unix-Socket SearXNG & `catalog.json` Verification (Track 9):** Full `agora-llm.service` (Gemma 4 + Whisper + Piper/Kokoro + Schema v2 Docs FTS5 RAG), single-user Unix-socket `agora-searxng.service` (`/run/agora-searxng/searxng.sock`), and automated `catalog.json` auditing (`scripts/audit_catalog.py`).
+>
+> ---
+>
+> **`v0.04-prebeta` (Local AI Assistant, Local Unix-Socket SearXNG & Isolated Native Wine Runner):**
+> 1. **Offline-First Local AI Assistant & Voice Stack (`agora-llm.service`, `/run/agora-llm/llm.sock`):** Added a lightweight, CPU-by-default, GPU-optional (`vulkan`/`cuda`) local AI assistant built on `llama.cpp` (Gemma 4 E2B-it / E4B-it / optional 12B-it), `whisper.cpp` STT over PipeWire (`pw-record`, with auto-send on stop and `[BLANK_AUDIO]` filtering), sentence-streaming **Piper TTS** and optional on-demand **Kokoro-82M (`kokoro-onnx`) TTS** (Female `af_heart` & Male `am_michael`, auto-unloading after 60s idle), full **SQLite FTS5 RAG** over `/opt/agora/docs/`, and a bottom-right anchored dark-mode PyQt6 tray UI (`agora-assistant`, autostarting `--minimized` with copyable code blocks and single-instance Unix-socket guard).
+> 2. **Self-Hosted Local Single-User SearXNG Over Unix Socket (`agora-searxng.service`):** Replaced rate-limited DuckDuckGo HTML/Lite scraping (and removed `agora-ddg-fetch` / `/etc/sudoers.d/agora-ddg` completely) with a hardened local single-user SearXNG instance running inside `agora-ns` bound strictly to `/run/agora-searxng/searxng.sock` (zero TCP ports, zero Valkey/Redis bloat, zero query-time `sudo`). Wired to a **single-shot amber `Web` toggle** (default OFF, auto-resets after send) with `<web_results>` prompt-injection delimiters and copyable Sources cards.
+> 3. **Phase 5 Isolated Native Wine Runner (`agora-wine`, `agora-wine-entry`, `agora-wine-ctl`, `agora_wine_gui.py`):** Shipped an offline-only `bubblewrap` (`bwrap`) Wine runner for legacy Windows `.exe`/`.msi` binaries with **on-demand Polkit installation** (`64-bit Only`, `32-bit Only`, `Both`, or `Remove Wine` — keeping the `.ova` lean), **disposable RAM-capped `tmpfs` mode** (plus `--scratch-disk` for large installers), **named persistent prefixes** (`~/.agora-wine-prefixes/<name>`), automatic `Z:` drive removal on every launch (`D:\` = `/in`, optional `E:\` = `/out`), `WINEDLLOVERRIDES="mscoree,mshtml,winemenubuilder.exe="`, opt-in `--audio`/`--gpu`/`--no-x11`, a **wide two-column `1120×620` dark PyQt6 GUI** (no scrolling required on 720p+ screens), and Nemo/Cinnamon `.desktop` right-click integration (pre-populates target without auto-executing).
+> 4. **Custom Clearnet Browser Icon (`agora-firefox.svg`) & Golden-Wipe Expansion:** Added a round green-to-purple caged-globe SVG icon matching Agora-Store and Tor Browser on the Cinnamon panel, fixed `pkexec` `PATH` stripping across `agora-llm-ctl` / `agora-llm-setup-gpu` / `agora-wine-ctl`, and expanded `scripts/agora-golden-wipe.sh` to cleanly scrub LLM weights, voice models, build caches, Wine packages/prefixes, unused `i386` multiarch, and SearXNG runtime state before `.ova` export.
+>
+> ---
+>
+> **`v0.03.3-prebeta` (Store Expansion & Sovereign Web Service Stack):**
+> 1. **Massive `Agora-Store` Expansion (150 Curated Sandboxed Desktop Apps + 11 Published Services = 161 Total Entries):** Expanded `store/catalog.json` from its 5-item seed to a full **150-app Debian Trixie FOSS catalog** spanning **Security**, **Creative**, **Media**, **Network**, and **Dev & Audit**—every single app pre-configured with `bubblewrap` (`bwrap`) isolation, per-app `$HOME`, `DBusActivatable=false` menu overrides, and strict network separation (`none` for offline creation/auditing/security; `agora-ns` strictly for clearnet/P2P comms and transfers).
+> 2. **10 New Custom Zero-TCP Published Services (`/opt/agora/services/`):** Built a complete, stdlib-only, zero-JS sovereign web stack bound exclusively to `/run/agora-services/` under `PrivateNetwork=yes` and `ProtectSystem=strict`: **`agora-paste`**, **`agora-drop`**, **`agora-board`**, **`agora-card`**, **`agora-blog`**, **`agora-gallery`**, **`agora-wiki`**, **`agora-poll`**, **`agora-git`**, and **`agora-bookmarks`**.
+> 3. **Key-Loader Self-Healing & Golden-Wipe Hardening:** Hardened `load_or_create_key()` in `agora_daemon.py` (atomic temp-file writes + automatic quarantine of 0-byte/corrupt keys), added a systemd `ExecStartPre` key-guard drop-in, and updated `agora-golden-wipe.sh` to cleanly disable and scrub all 11 Published Services before golden-image export.
+>
+> ---
+>
+> **Earlier Milestone Updates (`v0.03-prebeta` → `v0.03.2-prebeta`):**
+> 1. **Air-Gapped Service Publisher (`agora/svc/1`):** Host full Nginx, Node.js, Python, Go, or database-backed web applications completely offline in the host namespace over Unix sockets, tunneled natively over end-to-end encrypted `iroh` QUIC and rendered inside Agora Portal with per-service `127.0.0.1:<port>` origin isolation.
+> 2. **Zero-Bloat, GPG-Verified Caged Tor Browser (`agora-connect tor`):** On-demand official Tor Browser download verified against a pinned Tor Browser Developers GPG keyring, foreground-attached inside `agora-ns`, with automatic `ghost-me` profile sanitization on exit.
+> 3. **Debian 13 `trixie-backports` Kernel & Live USB Wi-Fi Hotplug:** Upgraded kernel/firmware stack with `udev` + `systemd` radio sweeping so bare-metal laptops and hotplugged USB Wi-Fi adapters drop straight into `agora-ns` without ever leaking packets in the root namespace.
+> 4. **Built-In BYO WireGuard VPN Manager (`agora-vpn` & `portal/vpn_dialog.py`):** Bring-your-own WireGuard `.conf` tunneling strictly inside `agora-ns` with kernel-level `nftables` kill-switch enforcement and DHCP DNS-leak protection.
+> 5. **Standalone `Agora-Store` (`store/catalog.json` + `agora-launch` + `agora-store-ctl`):** A PureOS-style PyQt6 curated app and service store backed by a root-owned allowlist, `bubblewrap` (`bwrap`) per-app sandboxing (`~/.agora-sandboxes/<id>`), automatic `.desktop` menu overrides (`DBusActivatable=false`), Polkit-gated package management (`org.agora.store.policy`), and four explicit network modes (`none`, `agora-ns`, `svc-bridge`, `published-service`).
+> 6. **One-Flag Tor v3 `.onion` Mirroring (`agora-onion` & `agora-onion.service`):** Dual-publish any `/run/agora-services/` Unix-socket application simultaneously over Agoranet `iroh` QUIC and a Tor v3 Onion Service inside `agora-ns` without opening a single TCP port on the host or touching the web app.
+> 7. **Portal GUI for Service Publisher (`portal/services_dialog.py`) & Encrypted Identity Backup (`agora-backup`):** Live service monitoring, QUIC / `.onion` transport toggles, URL copying, HTTP health probing, and Polkit-authenticated identity backup & restore directly inside Agora Portal.
+>
+> **Screenshots:** Browse 40 live screenshots of Agora OS in the [`/SCREENSHOTS`](SCREENSHOTS/) folder in this repository.
+>
+> **Testing & Auditing:** Spinning up two VMs is optional for quick exploration (first boot includes a pre-loaded `~/Agora/index.html` with community test node tickets), while full P2P and security audits are best run on an isolated dual-VM `.ova` pair. *Security auditors:* please do not attack shared community nodes—import the `.ova` twice and run adversarial tests strictly between your own isolated VMs. See the latest GitHub Release for the split `.ova` image parts and `SHA256SUMS`.
+
+---
+
 # Table of Contents
 
 1. [The Manifesto](#the-manifesto)
 2. [Architecture & Repository Layout (`v0.05`)](#architecture--repository-layout-v005)
 3. [Technical White Paper: The 5-Layer Hardened Network Cage](#technical-white-paper-the-5-layer-hardened-network-cage)
-4. [Technical White Paper: Post-Quantum Transport (`iroh 2.0.0` / Rust `1.7.0`)](#technical-white-paper-post-quantum-transport-iroh-200--rust-170)
-5. [Technical White Paper: The Air-Gapped Service Publisher (`agora/svc/1`) & Per-Service Isolation (Track 2)](#technical-white-paper-the-air-gapped-service-publisher-agorasvc1--per-service-isolation-track-2)
-6. [Technical Breakdown: Built-In Zero-TCP Published Services (11 Services)](#technical-breakdown-built-in-zero-tcp-published-services-11-services)
-7. [Technical White Paper: Zero-Bloat Caged Tor Browser (`agora-connect tor`)](#technical-white-paper-zero-bloat-caged-tor-browser-agora-connect-tor)
-8. [Technical White Paper: `Agora-Store`, `bubblewrap` Sandboxing & Nested `Xephyr` (Full 150-App Catalog)](#technical-white-paper-agora-store-bubblewrap-sandboxing--nested-xephyr-full-150-app-catalog)
-9. [Technical White Paper: Tor v3 `.onion` Service Mirroring (`agora-onion`)](#technical-white-paper-tor-v3-onion-service-mirroring-agora-onion)
-10. [Technical White Paper: Offline-First Local AI Assistant, Voice Pipeline, Docs RAG & Local SearXNG](#technical-white-paper-offline-first-local-ai-assistant-voice-pipeline-docs-rag--local-searxng)
-11. [Technical White Paper: Isolated Native Wine Runner, Nested `Xephyr` & JSON Recipes (`agora-wine`)](#technical-white-paper-isolated-native-wine-runner-nested-xephyr--json-recipes-agora-wine)
-12. [Technical White Paper: `v0.05` Sovereign Tooling — Self-Audit, Atom/RSS Feeds, `.agorapkg` Bundles & Opt-In Discovery](#technical-white-paper-v005-sovereign-tooling--self-audit-atomrss-feeds-agorapkg-bundles--opt-in-discovery)
-13. [Core Subsystems](#core-subsystems)
+4. [`agora-connect`: The Controlled Clearnet & Tor Gateway](#agora-connect-the-controlled-clearnet--tor-gateway)
+5. [Technical White Paper: Post-Quantum Transport (`iroh 2.0.0` / Rust `1.7.0`)](#technical-white-paper-post-quantum-transport-iroh-200--rust-170)
+6. [Technical White Paper: The Air-Gapped Service Publisher (`agora/svc/1`) & Per-Service Isolation (Track 2)](#technical-white-paper-the-air-gapped-service-publisher-agorasvc1--per-service-isolation-track-2)
+7. [Technical Breakdown: Built-In Zero-TCP Published Services (11 Services)](#technical-breakdown-built-in-zero-tcp-published-services-11-services)
+8. [Technical White Paper: Zero-Bloat Caged Tor Browser (`agora-connect tor`)](#technical-white-paper-zero-bloat-caged-tor-browser-agora-connect-tor)
+9. [Technical White Paper: `Agora-Store`, `bubblewrap` Sandboxing & Nested `Xephyr` (Full 150-App Catalog)](#technical-white-paper-agora-store-bubblewrap-sandboxing--nested-xephyr-full-150-app-catalog)
+10. [Technical White Paper: Tor v3 `.onion` Service Mirroring (`agora-onion`)](#technical-white-paper-tor-v3-onion-service-mirroring-agora-onion)
+11. [Technical White Paper: Offline-First Local AI Assistant, Voice Pipeline, Docs RAG & Local SearXNG](#technical-white-paper-offline-first-local-ai-assistant-voice-pipeline-docs-rag--local-searxng)
+12. [Technical White Paper: Isolated Native Wine Runner, Nested `Xephyr` & JSON Recipes (`agora-wine`)](#technical-white-paper-isolated-native-wine-runner-nested-xephyr--json-recipes-agora-wine)
+13. [Technical White Paper: `v0.05` Sovereign Tooling — Self-Audit, Atom/RSS Feeds, `.agorapkg` Bundles & Opt-In Discovery](#technical-white-paper-v005-sovereign-tooling--self-audit-atomrss-feeds-agorapkg-bundles--opt-in-discovery)
+14. [Core Subsystems](#core-subsystems)
     - [The P2P Daemon (`daemon/agora_daemon.py`)](#1-the-p2p-daemon-daemonagora_daemonpy)
     - [Federated Discovery, Petnames & Blocklist (`indexer/agora_index.py`)](#2-federated-discovery-petnames--blocklist-indexeragora_indexpy)
     - [Async Ed25519 P2P Mail (`mail/agora_mail.py`)](#3-async-ed25519-p2p-mail-mailagora_mailpy)
@@ -43,12 +89,11 @@
     - [Portal GUI for Service Publisher (`portal/services_dialog.py`)](#8-portal-gui-for-service-publisher-portalservices_dialogpy)
     - [Encrypted Identity Backup & Restore (`agora-backup` & `portal/backup_dialog.py`)](#9-encrypted-identity-backup--restore-agora-backup--portalbackup_dialogpy)
     - [Modular Agora Portal (`viewer/agora_portal.py` & `viewer/portal/`)](#10-modular-agora-portal-vieweragora_portalpy--viewerportal)
-    - [`agora-connect`: The Controlled Clearnet & Tor Gateway](#11-agora-connect-the-controlled-clearnet--tor-gateway)
-14. [Built-In Moderation & Community Safety](#built-in-moderation--community-safety)
-15. [`.ova` Testing Guide & Verification Suites](#ova-testing-guide--verification-suites)
-16. [Development Roadmap](#development-roadmap)
-17. [Documentation & Community](#documentation--community)
-18. [License](#license)
+15. [Built-In Moderation & Community Safety](#built-in-moderation--community-safety)
+16. [`.ova` Testing Guide & Verification Suites](#ova-testing-guide--verification-suites)
+17. [Development Roadmap](#development-roadmap)
+18. [Documentation & Community](#documentation--community)
+19. [License](#license)
 
 ---
 
@@ -171,6 +216,55 @@ Powered by the Debian 13 **`trixie-backports`** kernel, updated wireless firmwar
 - **Filesystem & Service Boundary Drop-Ins (`/etc/systemd/system/agora-daemon.service.d/20-services.conf` & `30-discovery.conf`):** `ProtectSystem=strict`, `ProtectHome=read-only`, `PrivateTmp=true`, `ProtectKernelTunables=true`, `ProtectKernelModules=true`, `ProtectKernelLogs=true`, `ProtectControlGroups=true`, `ProtectClock=true`, `UMask=0027`, `SupplementaryGroups=agora-svc`, and explicit `ReadWritePaths=/run/agora /run/agora-services /var/lib/agora/node /var/lib/agora/mail /var/lib/agora/sites /var/lib/agora/services /var/lib/agora/card /var/lib/agora/discovery`.
 - **Key-Guard Drop-In (`/etc/systemd/system/agora-daemon.service.d/key-guard.conf`):** Ensures `/var/lib/agora/node` ownership and removes any 0-byte `secret.key` before Python starts, paired with atomic key generation in `load_or_create_key()`.
 - **Exposure Score:** `systemd-analyze security agora-daemon.service` reports **`3.3 OK`** (with `secret.key` locked at `0600`).
+
+---
+
+# `agora-connect`: The Controlled Clearnet & Tor Gateway
+
+Because Agora OS locks the entire desktop into an offline root namespace (`inet agora_root_cage`), **`agora-connect`** (`/usr/local/bin/agora-connect`) is the **single, deliberate gateway** for stepping out to the clearnet or Tor. Rather than dropping your host firewall or toggling a system-wide "online mode," `agora-connect` grants network access **strictly to the exact process you launch**, inside `agora-ns` (and through your active `agora-vpn` WireGuard tunnel, if enabled).
+
+The moment that command or browser window exits, its external network access ceases—while the rest of your desktop, local AI assistant, background apps, and hosted services remain completely offline the entire time.
+
+## How It Works Under the Hood
+
+- **Process-Scoped Namespace Execution:** Invokes `sudo ip netns exec agora-ns` strictly for the target command, keeping the root namespace firewall (`inet agora_root_cage`) untouched.
+- **Dedicated Privilege-Dropping Dispatchers:** Built-in handlers for `firefox-esr`, `tor`, `codium`, and `store-bwrap` immediately drop back to the desktop user (`runuser -u "$TARGET_USER"`), scrub `SUDO_*` environment variables, and pass only explicit display, runtime, and theme variables—so GUI applications and sandboxes never run as `root`.
+- **Zero-Footprint Persistence Options:** Supports ephemeral burn-after-reading sessions for Firefox ESR (`--ephemeral`) and automatic post-exit profile sanitization (`ghost-me`) for Tor Browser.
+- **VPN-Aware by Default:** Because `agora-vpn` operates inside `agora-ns`, every `agora-connect` command automatically routes through your active WireGuard tunnel and inherits the `nftables` kill switch and DHCP DNS-leak guard.
+
+## Built-In Modes & Breakdown
+
+| Command | Isolation Layer | What It Does |
+| :--- | :--- | :--- |
+| `agora-connect firefox-esr` | `agora-ns` + `firejail --apparmor` | Launches hardened Firefox ESR with a persistent private profile (`~/.agora-firefox`), dark theme, stripped telemetry, hardened WebRTC/fingerprinting, and uBlock Origin pre-installed. Pinned to the panel & menu with the custom caged-globe icon (`agora-firefox.svg`). |
+| `agora-connect firefox-esr --ephemeral` | `agora-ns` + `firejail --private` | Launches a disposable, burn-after-reading Firefox ESR session backed by temporary `tmpfs`. Every cookie, history entry, and download vanishes the instant the window closes. |
+| `agora-connect tor` | `agora-ns` + pinned GPG keyring | Runs `/usr/local/libexec/agora-tor-session`: downloads Tor Browser on first use, verifies `.tar.xz` + `.asc` against `/usr/share/keyrings/tor-browser-developers.gpg`, attaches foreground inside `agora-ns`, and automatically scrubs the profile on exit (`journalctl -t agora-tor`). Also in the menu as **Tor Browser (Caged)**. |
+| `agora-connect codium` | `agora-ns` + `runuser` drop | Temporarily launches VSCodium online so you can install extensions or pull updates. Close it and reopen VSCodium normally from the menu to return to a completely offline editor. |
+| `agora-connect store-bwrap <args...>` | `agora-ns` + `runuser` + `/usr/bin/bwrap` | Used automatically by `agora-launch` for `Agora-Store` apps configured with `net_mode: "agora-ns"` (e.g., `qbittorrent`, `liferea`). Enters `agora-ns`, drops to the desktop user, scrubs `SUDO_*`, and `exec`s `bubblewrap` exclusively. |
+| `agora-connect <cmd> [args...]` | `agora-ns` | Executes any arbitrary CLI tool (`apt`, `git`, `curl`, `ssh`, `ping`, etc.) inside `agora-ns` while every other process on the host remains strictly offline. |
+
+## Command Examples
+
+```bash
+# --- Browsers (Clearnet & Tor) ---
+agora-connect firefox-esr                     # Persistent Firejail clearnet browser (~/.agora-firefox)
+agora-connect firefox-esr --ephemeral         # Burn-after-reading disposable tmpfs session
+agora-connect tor                             # GPG-verified caged Tor Browser + auto-scrub on close
+
+# --- Developer & Package Management ---
+agora-connect codium                          # Launch VSCodium online only to install/update extensions
+agora-connect git clone https://github.com/<org>/<repo>.git
+agora-connect git pull
+sudo agora-connect apt update && sudo agora-connect apt install <package>
+sudo agora-connect apt upgrade
+
+# --- Quick Network Diagnostics & CLI Tools ---
+agora-connect curl -I https://example.org
+agora-connect ping -c 3 1.1.1.1               # Succeeds inside agora-ns (fails in root namespace!)
+agora-connect ssh user@host.example
+```
+
+> **Security Tip:** While `firefox-esr`, `tor`, `codium`, and `store-bwrap` drop back to your desktop user automatically, running arbitrary commands via the generic `agora-connect <cmd>` fallback crosses the `sudo ip netns exec agora-ns` trust boundary—only pass trusted system binaries when using the generic form.
 
 ---
 
@@ -568,12 +662,6 @@ A dark-mode 3-pane PyQt6 + QtWebEngine desktop hub running completely offline on
 | `wifi_dialog.py` & `vpn_dialog.py` | Dark-mode GUI dialogs for caged Wi-Fi and BYO WireGuard `.conf` tunnels inside `agora-ns`. |
 | `onboarding.py` | **WelcomeDialog** and **5 Node Templates** (`Universal Client`, `Dedicated Share Host`, `Web Store`, `Community Forum`, `Private Client`) with custom Site Name & auto-slugged folder creation. |
 | `main_window.py` | `Node` menu bar, system tray icon with unread/mod badges, F11 fullscreen, left-pane **`Local` | `Peer`** collapsible folder trees, identity/template/presence panel, and cross-tab signal wiring. |
-
-### 11. `agora-connect`: The Controlled Clearnet & Tor Gateway
-- **Process-Scoped Egress:** `agora-connect <command> [args...]` executes *only that specific process* inside `agora-ns`.
-- **Sandboxed Store Handoff (`agora-connect store-bwrap`):** Enters `agora-ns`, drops privileges back to the desktop user via `runuser`, scrubs `SUDO_*`, and execs `/usr/bin/bwrap` exclusively.
-- **Zero-Bloat Caged Tor Browser (`agora-connect tor`):** Downloads, GPG-verifies, runs inside `agora-ns`, and auto-scrubs on exit.
-- **Sandboxed Clearnet Browser (`agora-connect firefox-esr [--ephemeral]`):** Firejail + AppArmor Firefox ESR with custom round green-to-purple caged-globe SVG icon (`agora-firefox.svg`), telemetry stripped, and uBlock Origin pre-installed.
 
 ---
 
