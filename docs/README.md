@@ -68,16 +68,17 @@ Agora OS is a sovereign, privacy-focused, Debian-based Linux operating system de
 1. [The Manifesto](#the-manifesto)
 2. [Architecture & Repository Layout (`v0.05`)](#architecture--repository-layout-v005)
 3. [Technical White Paper: The 5-Layer Hardened Network Cage](#technical-white-paper-the-5-layer-hardened-network-cage)
-4. [Technical White Paper: Post-Quantum Transport (`iroh 2.0.0` / Rust `1.7.0`)](#technical-white-paper-post-quantum-transport-iroh-200--rust-170)
-5. [Technical White Paper: The Air-Gapped Service Publisher (`agora/svc/1`) & Per-Service Isolation (Track 2)](#technical-white-paper-the-air-gapped-service-publisher-agorasvc1--per-service-isolation-track-2)
-6. [Technical Breakdown: Built-In Zero-TCP Published Services (11 Services)](#technical-breakdown-built-in-zero-tcp-published-services-11-services)
-7. [Technical White Paper: Zero-Bloat Caged Tor Browser (`agora-connect tor`)](#technical-white-paper-zero-bloat-caged-tor-browser-agora-connect-tor)
-8. [Technical White Paper: `Agora-Store`, `bubblewrap` Sandboxing & Nested `Xephyr` (Full 150-App Catalog)](#technical-white-paper-agora-store-bubblewrap-sandboxing--nested-xephyr-full-150-app-catalog)
-9. [Technical White Paper: Tor v3 `.onion` Service Mirroring (`agora-onion`)](#technical-white-paper-tor-v3-onion-service-mirroring-agora-onion)
-10. [Technical White Paper: Offline-First Local AI Assistant, Voice Pipeline, Docs RAG & Local SearXNG](#technical-white-paper-offline-first-local-ai-assistant-voice-pipeline-docs-rag--local-searxng)
-11. [Technical White Paper: Isolated Native Wine Runner, Nested `Xephyr` & JSON Recipes (`agora-wine`)](#technical-white-paper-isolated-native-wine-runner-nested-xephyr--json-recipes-agora-wine)
-12. [Technical White Paper: `v0.05` Sovereign Tooling — Self-Audit, Atom/RSS Feeds, `.agorapkg` Bundles & Opt-In Discovery](#technical-white-paper-v005-sovereign-tooling--self-audit-atomrss-feeds-agorapkg-bundles--opt-in-discovery)
-13. [Core Subsystems](#core-subsystems)
+4. [`agora-connect`: The Controlled Clearnet & Tor Gateway](#agora-connect-the-controlled-clearnet--tor-gateway)
+5. [Technical White Paper: Post-Quantum Transport (`iroh 2.0.0` / Rust `1.7.0`)](#technical-white-paper-post-quantum-transport-iroh-200--rust-170)
+6. [Technical White Paper: The Air-Gapped Service Publisher (`agora/svc/1`) & Per-Service Isolation (Track 2)](#technical-white-paper-the-air-gapped-service-publisher-agorasvc1--per-service-isolation-track-2)
+7. [Technical Breakdown: Built-In Zero-TCP Published Services (11 Services)](#technical-breakdown-built-in-zero-tcp-published-services-11-services)
+8. [Technical White Paper: Zero-Bloat Caged Tor Browser (`agora-connect tor`)](#technical-white-paper-zero-bloat-caged-tor-browser-agora-connect-tor)
+9. [Technical White Paper: `Agora-Store`, `bubblewrap` Sandboxing & Nested `Xephyr` (Full 150-App Catalog)](#technical-white-paper-agora-store-bubblewrap-sandboxing--nested-xephyr-full-150-app-catalog)
+10. [Technical White Paper: Tor v3 `.onion` Service Mirroring (`agora-onion`)](#technical-white-paper-tor-v3-onion-service-mirroring-agora-onion)
+11. [Technical White Paper: Offline-First Local AI Assistant, Voice Pipeline, Docs RAG & Local SearXNG](#technical-white-paper-offline-first-local-ai-assistant-voice-pipeline-docs-rag--local-searxng)
+12. [Technical White Paper: Isolated Native Wine Runner, Nested `Xephyr` & JSON Recipes (`agora-wine`)](#technical-white-paper-isolated-native-wine-runner-nested-xephyr--json-recipes-agora-wine)
+13. [Technical White Paper: `v0.05` Sovereign Tooling — Self-Audit, Atom/RSS Feeds, `.agorapkg` Bundles & Opt-In Discovery](#technical-white-paper-v005-sovereign-tooling--self-audit-atomrss-feeds-agorapkg-bundles--opt-in-discovery)
+14. [Core Subsystems](#core-subsystems)
     - [The P2P Daemon (`daemon/agora_daemon.py`)](#1-the-p2p-daemon-daemonagora_daemonpy)
     - [Federated Discovery, Petnames & Blocklist (`indexer/agora_index.py`)](#2-federated-discovery-petnames--blocklist-indexeragora_indexpy)
     - [Async Ed25519 P2P Mail (`mail/agora_mail.py`)](#3-async-ed25519-p2p-mail-mailagora_mailpy)
@@ -88,12 +89,11 @@ Agora OS is a sovereign, privacy-focused, Debian-based Linux operating system de
     - [Portal GUI for Service Publisher (`portal/services_dialog.py`)](#8-portal-gui-for-service-publisher-portalservices_dialogpy)
     - [Encrypted Identity Backup & Restore (`agora-backup` & `portal/backup_dialog.py`)](#9-encrypted-identity-backup--restore-agora-backup--portalbackup_dialogpy)
     - [Modular Agora Portal (`viewer/agora_portal.py` & `viewer/portal/`)](#10-modular-agora-portal-vieweragora_portalpy--viewerportal)
-    - [`agora-connect`: The Controlled Clearnet & Tor Gateway](#11-agora-connect-the-controlled-clearnet--tor-gateway)
-14. [Built-In Moderation & Community Safety](#built-in-moderation--community-safety)
-15. [`.ova` Testing Guide & Verification Suites](#ova-testing-guide--verification-suites)
-16. [Development Roadmap](#development-roadmap)
-17. [Documentation & Community](#documentation--community)
-18. [License](#license)
+15. [Built-In Moderation & Community Safety](#built-in-moderation--community-safety)
+16. [`.ova` Testing Guide & Verification Suites](#ova-testing-guide--verification-suites)
+17. [Development Roadmap](#development-roadmap)
+18. [Documentation & Community](#documentation--community)
+19. [License](#license)
 
 ---
 
@@ -216,6 +216,55 @@ Powered by the Debian 13 **`trixie-backports`** kernel, updated wireless firmwar
 - **Filesystem & Service Boundary Drop-Ins (`/etc/systemd/system/agora-daemon.service.d/20-services.conf` & `30-discovery.conf`):** `ProtectSystem=strict`, `ProtectHome=read-only`, `PrivateTmp=true`, `ProtectKernelTunables=true`, `ProtectKernelModules=true`, `ProtectKernelLogs=true`, `ProtectControlGroups=true`, `ProtectClock=true`, `UMask=0027`, `SupplementaryGroups=agora-svc`, and explicit `ReadWritePaths=/run/agora /run/agora-services /var/lib/agora/node /var/lib/agora/mail /var/lib/agora/sites /var/lib/agora/services /var/lib/agora/card /var/lib/agora/discovery`.
 - **Key-Guard Drop-In (`/etc/systemd/system/agora-daemon.service.d/key-guard.conf`):** Ensures `/var/lib/agora/node` ownership and removes any 0-byte `secret.key` before Python starts, paired with atomic key generation in `load_or_create_key()`.
 - **Exposure Score:** `systemd-analyze security agora-daemon.service` reports **`3.3 OK`** (with `secret.key` locked at `0600`).
+
+---
+
+# `agora-connect`: The Controlled Clearnet & Tor Gateway
+
+Because Agora OS locks the entire desktop into an offline root namespace (`inet agora_root_cage`), **`agora-connect`** (`/usr/local/bin/agora-connect`) is the **single, deliberate gateway** for stepping out to the clearnet or Tor. Rather than dropping your host firewall or toggling a system-wide "online mode," `agora-connect` grants network access **strictly to the exact process you launch**, inside `agora-ns` (and through your active `agora-vpn` WireGuard tunnel, if enabled).
+
+The moment that command or browser window exits, its external network access ceases—while the rest of your desktop, local AI assistant, background apps, and hosted services remain completely offline the entire time.
+
+## How It Works Under the Hood
+
+- **Process-Scoped Namespace Execution:** Invokes `sudo ip netns exec agora-ns` strictly for the target command, keeping the root namespace firewall (`inet agora_root_cage`) untouched.
+- **Dedicated Privilege-Dropping Dispatchers:** Built-in handlers for `firefox-esr`, `tor`, `codium`, and `store-bwrap` immediately drop back to the desktop user (`runuser -u "$TARGET_USER"`), scrub `SUDO_*` environment variables, and pass only explicit display, runtime, and theme variables—so GUI applications and sandboxes never run as `root`.
+- **Zero-Footprint Persistence Options:** Supports ephemeral burn-after-reading sessions for Firefox ESR (`--ephemeral`) and automatic post-exit profile sanitization (`ghost-me`) for Tor Browser.
+- **VPN-Aware by Default:** Because `agora-vpn` operates inside `agora-ns`, every `agora-connect` command automatically routes through your active WireGuard tunnel and inherits the `nftables` kill switch and DHCP DNS-leak guard.
+
+## Built-In Modes & Breakdown
+
+| Command | Isolation Layer | What It Does |
+| :--- | :--- | :--- |
+| `agora-connect firefox-esr` | `agora-ns` + `firejail --apparmor` | Launches hardened Firefox ESR with a persistent private profile (`~/.agora-firefox`), dark theme, stripped telemetry, hardened WebRTC/fingerprinting, and uBlock Origin pre-installed. Pinned to the panel & menu with the custom caged-globe icon (`agora-firefox.svg`). |
+| `agora-connect firefox-esr --ephemeral` | `agora-ns` + `firejail --private` | Launches a disposable, burn-after-reading Firefox ESR session backed by temporary `tmpfs`. Every cookie, history entry, and download vanishes the instant the window closes. |
+| `agora-connect tor` | `agora-ns` + pinned GPG keyring | Runs `/usr/local/libexec/agora-tor-session`: downloads Tor Browser on first use, verifies `.tar.xz` + `.asc` against `/usr/share/keyrings/tor-browser-developers.gpg`, attaches foreground inside `agora-ns`, and automatically scrubs the profile on exit (`journalctl -t agora-tor`). Also in the menu as **Tor Browser (Caged)**. |
+| `agora-connect codium` | `agora-ns` + `runuser` drop | Temporarily launches VSCodium online so you can install extensions or pull updates. Close it and reopen VSCodium normally from the menu to return to a completely offline editor. |
+| `agora-connect store-bwrap <args...>` | `agora-ns` + `runuser` + `/usr/bin/bwrap` | Used automatically by `agora-launch` for `Agora-Store` apps configured with `net_mode: "agora-ns"` (e.g., `qbittorrent`, `liferea`). Enters `agora-ns`, drops to the desktop user, scrubs `SUDO_*`, and `exec`s `bubblewrap` exclusively. |
+| `agora-connect <cmd> [args...]` | `agora-ns` | Executes any arbitrary CLI tool (`apt`, `git`, `curl`, `ssh`, `ping`, etc.) inside `agora-ns` while every other process on the host remains strictly offline. |
+
+## Command Examples
+
+```bash
+# --- Browsers (Clearnet & Tor) ---
+agora-connect firefox-esr                     # Persistent Firejail clearnet browser (~/.agora-firefox)
+agora-connect firefox-esr --ephemeral         # Burn-after-reading disposable tmpfs session
+agora-connect tor                             # GPG-verified caged Tor Browser + auto-scrub on close
+
+# --- Developer & Package Management ---
+agora-connect codium                          # Launch VSCodium online only to install/update extensions
+agora-connect git clone https://github.com/<org>/<repo>.git
+agora-connect git pull
+sudo agora-connect apt update && sudo agora-connect apt install <package>
+sudo agora-connect apt upgrade
+
+# --- Quick Network Diagnostics & CLI Tools ---
+agora-connect curl -I https://example.org
+agora-connect ping -c 3 1.1.1.1               # Succeeds inside agora-ns (fails in root namespace!)
+agora-connect ssh user@host.example
+```
+
+> **Security Tip:** While `firefox-esr`, `tor`, `codium`, and `store-bwrap` drop back to your desktop user automatically, running arbitrary commands via the generic `agora-connect <cmd>` fallback crosses the `sudo ip netns exec agora-ns` trust boundary—only pass trusted system binaries when using the generic form.
 
 ---
 
@@ -613,12 +662,6 @@ A dark-mode 3-pane PyQt6 + QtWebEngine desktop hub running completely offline on
 | `wifi_dialog.py` & `vpn_dialog.py` | Dark-mode GUI dialogs for caged Wi-Fi and BYO WireGuard `.conf` tunnels inside `agora-ns`. |
 | `onboarding.py` | **WelcomeDialog** and **5 Node Templates** (`Universal Client`, `Dedicated Share Host`, `Web Store`, `Community Forum`, `Private Client`) with custom Site Name & auto-slugged folder creation. |
 | `main_window.py` | `Node` menu bar, system tray icon with unread/mod badges, F11 fullscreen, left-pane **`Local` | `Peer`** collapsible folder trees, identity/template/presence panel, and cross-tab signal wiring. |
-
-### 11. `agora-connect`: The Controlled Clearnet & Tor Gateway
-- **Process-Scoped Egress:** `agora-connect <command> [args...]` executes *only that specific process* inside `agora-ns`.
-- **Sandboxed Store Handoff (`agora-connect store-bwrap`):** Enters `agora-ns`, drops privileges back to the desktop user via `runuser`, scrubs `SUDO_*`, and execs `/usr/bin/bwrap` exclusively.
-- **Zero-Bloat Caged Tor Browser (`agora-connect tor`):** Downloads, GPG-verifies, runs inside `agora-ns`, and auto-scrubs on exit.
-- **Sandboxed Clearnet Browser (`agora-connect firefox-esr [--ephemeral]`):** Firejail + AppArmor Firefox ESR with custom round green-to-purple caged-globe SVG icon (`agora-firefox.svg`), telemetry stripped, and uBlock Origin pre-installed.
 
 ---
 
