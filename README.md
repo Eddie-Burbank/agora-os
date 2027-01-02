@@ -4,6 +4,8 @@
 
 ---
 
+<img width="100%" alt="Screenshot_20270102_191552" src="https://github.com/user-attachments/assets/8b81cc6e-c141-4046-aa69-87d574d029b3" />
+
 > **Agora OS `v0.05` — Major Security Release & Shift to Stable Testing**
 >
 > With the release of **`v0.05`**, Agora OS is taking a major step forward in security and hardening—headlined by upgrading **`iroh` to `v2.0` (bringing Post-Quantum Resistant Encryption)** alongside a wave of core security fixes across the stack.
@@ -174,6 +176,8 @@ agora-os/
 
 ---
 
+<img width="100%" alt="Screenshot_20270102_185855" src="https://github.com/user-attachments/assets/34b818e8-7249-42ab-afc9-80a9e3b545d2" />
+
 # Technical White Paper: The 5-Layer Hardened Network Cage
 
 Agora OS does not rely on application-level "offline modes" or polite firewall hints. Isolation is enforced by the Linux kernel across **five independent layers** that fail closed even if a second Ethernet adapter, PCIe Wi-Fi card, or USB dongle is hotplugged after boot.
@@ -218,6 +222,8 @@ Powered by the Debian 13 **`trixie-backports`** kernel, updated wireless firmwar
 - **Exposure Score:** `systemd-analyze security agora-daemon.service` reports **`3.3 OK`** (with `secret.key` locked at `0600`).
 
 ---
+
+<img width="100%" alt="Screenshot_20270102_185908" src="https://github.com/user-attachments/assets/dc79f6fe-5f06-4782-98ed-9a3c0fb1134a" />
 
 # `agora-connect`: The Controlled Clearnet & Tor Gateway
 
@@ -267,6 +273,8 @@ agora-connect ssh user@host.example
 > **Security Tip:** While `firefox-esr`, `tor`, `codium`, and `store-bwrap` drop back to your desktop user automatically, running arbitrary commands via the generic `agora-connect <cmd>` fallback crosses the `sudo ip netns exec agora-ns` trust boundary—only pass trusted system binaries when using the generic form.
 
 ---
+
+<img width="100%" alt="Screenshot_20270102_185922" src="https://github.com/user-attachments/assets/1f8c1ef0-9259-4750-910f-2626f031c852" />
 
 # Technical White Paper: Post-Quantum Transport (`iroh 2.0.0` / Rust `1.7.0`)
 
@@ -343,6 +351,8 @@ The **Agora Service Publisher** is an air-gapped reverse-tunneling architecture 
 
 ---
 
+<img width="100%" alt="Screenshot_20270102_185947" src="https://github.com/user-attachments/assets/762383d4-a3a9-4929-850a-e08b1b34b153" />
+
 # Technical Breakdown: Built-In Zero-TCP Published Services (11 Services)
 
 Agora OS ships **10 custom, single-file, stdlib-only Python Published Services** alongside `demo-service` (**11 total**). Every custom service is **zero-JavaScript**, renders cleanly in both **Agora Portal** (`agora://service/...`) and **Tor Browser** (`.onion`), enforces strict Content Security Policy headers (`default-src 'none'`), and runs under its own dedicated **`agora-svc-<slug>`** system user with hardened systemd units (`PrivateNetwork=yes`, `RestrictAddressFamilies=AF_UNIX`, `RestrictNamespaces=yes`, `NoNewPrivileges=yes`, `ProtectSystem=strict`, `ProtectHome=yes`, `PrivateTmp=yes`, and full `InaccessiblePaths=`) with **zero open TCP ports**.
@@ -414,6 +424,8 @@ Agoranet prioritizes sovereignty, low-latency P2P hosting, and host compartmenta
 
 ---
 
+<img width="100%" alt="Screenshot_20270102_190011" src="https://github.com/user-attachments/assets/ad46092e-1a70-4d17-a0e2-8cf2034fe1db" />
+
 # Technical White Paper: `Agora-Store`, `bubblewrap` Sandboxing & Nested `Xephyr` (Full 150-App Catalog)
 
 **Agora-Store** is a standalone PyQt6 software and service manager (PureOS Store style, pinned to the Cinnamon panel and menu) offering **150 curated Debian Trixie desktop applications + 11 Published Services (161 total entries)** without Snap, Flatpak, or PackageKit bloat—while enforcing strict **`bubblewrap` (`bwrap`)** sandboxing, network isolation, and (in **`v0.05` Track 1**) optional **nested `Xephyr` (`--nested-x11`)** and **Wayland display guards** on every launch.
@@ -460,6 +472,8 @@ All **Security**, **Creative**, **Media**, and **Dev & Audit** apps run strictly
 
 ---
 
+<img width="100%" alt="Screenshot_20270102_185936" src="https://github.com/user-attachments/assets/bc1ce556-4a3b-4ac1-b7a7-0a60c83e044d" />
+
 # Technical White Paper: Tor v3 `.onion` Service Mirroring (`agora-onion`)
 
 Any air-gapped web application bound to `/run/agora-services/` (including all 11 built-in Published Services) can be mirrored onto the Tor network as a **Tor v3 Onion Service** with a single toggle—without touching the web app or exposing a single TCP port on the host.
@@ -470,6 +484,8 @@ Any air-gapped web application bound to `/run/agora-services/` (including all 11
 4. **End-to-End Verification:** The full Published Services and `.onion` mirroring stack is validated by `scripts/test_published_services.py` (**28/28 passing**), covering `quic_disabled` gating on both remote and `self` tickets, stream handler teardown, socket validation, and `.onion` state management.
 
 ---
+
+<img width="100%" alt="Screenshot_20270102_190033" src="https://github.com/user-attachments/assets/1a5e88ca-a40e-4c5c-99d5-9f316ce835f9" />
 
 # Technical White Paper: Offline-First Local AI Assistant, Voice Pipeline, Docs RAG & Local SearXNG
 
@@ -572,6 +588,8 @@ Agora OS ships an **offline-only `bubblewrap` (`bwrap`) Wine runner** for legacy
 
 ---
 
+<img width="100%" alt="Screenshot_20270102_190043" src="https://github.com/user-attachments/assets/3e7e0be5-0342-4e93-803b-e180965212d0" />
+
 # Technical White Paper: `v0.05` Sovereign Tooling — Self-Audit, Atom/RSS Feeds, `.agorapkg` Bundles & Opt-In Discovery
 
 ## 1. One-Command Security Self-Audit (`agora-audit` & `portal/audit_dialog.py`, Track 3)
@@ -664,6 +682,8 @@ A dark-mode 3-pane PyQt6 + QtWebEngine desktop hub running completely offline on
 | `main_window.py` | `Node` menu bar, system tray icon with unread/mod badges, F11 fullscreen, left-pane **`Local` | `Peer`** collapsible folder trees, identity/template/presence panel, and cross-tab signal wiring. |
 
 ---
+
+<img width="100%" alt="Screenshot_20270102_190001" src="https://github.com/user-attachments/assets/28425681-64d8-475b-9f02-84c8c1149fac" />
 
 # Built-In Moderation & Community Safety
 
